@@ -17,11 +17,11 @@ public class VillainAI : MonoBehaviour
     public float waitAtPoint = 2f;           // pause at each point (seconds)
 
     [Header("Vision & Flashlight")]
-    public float viewDistance = 12f;
+    public float viewDistance = 16f;
     [Tooltip("Detection range when the player's flashlight is turned on.")]
-    public float viewDistanceFlashlight = 24f;
-    [Range(10, 180)] public float viewAngle = 100f;
-    public float eyeHeight = 1.5f;
+    public float viewDistanceFlashlight = 26f;
+    [Range(10, 180)] public float viewAngle = 115f;
+    public float eyeHeight = 1.95f;
     public float loseSightTime = 2.0f;       // seconds after losing sight before switching to hunting the last known spot
 
     [Header("Hearing System")]
@@ -136,6 +136,16 @@ public class VillainAI : MonoBehaviour
     public bool PlayerHiddenInVent => playerHiddenInVent || PlayerVentController.IsInVent || PlayerLockerController.IsInLocker;
     public bool PlayerIsHidden => PlayerHiddenInVent;
 
+    /// <summary>
+    /// Briefly pauses forward advance while facing the player (used when the player's
+    /// first-encounter auto-glance triggers so mobile players have a fair beat to turn and run).
+    /// </summary>
+    public void TriggerSpotHesitation(float duration)
+    {
+        if (hasCaught || PlayerIsHidden || duration <= 0f) return;
+        shockStareTimer = Mathf.Max(shockStareTimer, duration);
+    }
+
     NavMeshAgent agent;
     Animator anim;
     Flashlight cachedFlashlight;
@@ -163,8 +173,10 @@ public class VillainAI : MonoBehaviour
 
     // Anti-stuck watchdog & patrol flow tracking
     Vector3 lastStuckCheckPos;
+    readonly RaycastHit[] sightRaycastBuffer = new RaycastHit[16];
     float stuckTimer;
     float wanderTimeoutTimer;
+    float houndSeparationCooldown;
     float pivotTimeoutTimer;
 
     bool hasTeleported;
@@ -606,16 +618,38 @@ public class VillainAI : MonoBehaviour
             return;
         }
 
-        // Active mutual separation from Hound: if both creatures wander too close to each other, diverge immediately!
+        // Active mutual separation from Hound: if both creatures wander too close to each other, diverge with a cooldown
         if (SmilyHoundAI.Instance != null && SmilyHoundAI.Instance.gameObject.activeInHierarchy)
         {
-            float distToHound = Vector3.Distance(transform.position, SmilyHoundAI.Instance.transform.position);
-            if (distToHound < 16f)
+            if (houndSeparationCooldown > 0f)
             {
-                transform.rotation = Quaternion.Euler(0f, transform.eulerAngles.y + 180f, 0f);
-                agent.ResetPath();
-                GoToRandomPoint();
-                return;
+                houndSeparationCooldown -= Time.deltaTime;
+            }
+            else
+            {
+                float distToHound = Vector3.Distance(transform.position, SmilyHoundAI.Instance.transform.position);
+                if (distToHound < 16f)
+                {
+                    houndSeparationCooldown = 3.0f;
+                    Vector3 awayDir = transform.position - SmilyHoundAI.Instance.transform.position;
+                    awayDir.y = 0f;
+                    if (awayDir.sqrMagnitude < 0.01f) awayDir = -transform.forward;
+                    awayDir.Normalize();
+
+                    Vector3 targetAway = transform.position + awayDir * 18f;
+                    if (NavMesh.SamplePosition(targetAway, out NavMeshHit awayHit, 8f, NavMesh.AllAreas))
+                    {
+                        agent.isStopped = false;
+                        agent.SetDestination(awayHit.position);
+                        wanderTimeoutTimer = 0f;
+                    }
+                    else
+                    {
+                        agent.ResetPath();
+                        GoToRandomPoint();
+                    }
+                    return;
+                }
             }
         }
 
@@ -933,6 +967,48 @@ public class VillainAI : MonoBehaviour
         }
     }
 
+    public void OnWaterSplashHeard(Vector3 splashOrigin)
+    {
+        if (VictoryController.IsGameWon || player == null) return;
+        if (PlayerIsHidden) return;
+        if (agent == null || !agent.isOnNavMesh) return;
+
+        if (currentState == State.Chase)
+        {
+            lastSeenPlayerPos = splashOrigin;
+            return;
+        }
+
+        float dist = Vector3.Distance(transform.position, splashOrigin);
+        if (dist > 38f)
+        {
+            for (int i = 0; i < 16; i++)
+            {
+                Vector2 dir2D = Random.insideUnitCircle.normalized;
+                if (dir2D.sqrMagnitude < 0.01f) dir2D = Vector2.right;
+                float r = Random.Range(22f, 30f);
+                Vector3 candidate = splashOrigin + new Vector3(dir2D.x * r, 0f, dir2D.y * r);
+                if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 6f, NavMesh.AllAreas))
+                {
+                    if (!IsSpotVisibleToPlayer(hit.position))
+                    {
+                        agent.Warp(hit.position);
+                        break;
+                    }
+                }
+            }
+        }
+
+        currentState = State.Investigate;
+        agent.speed = Mathf.Max(investigateSpeed, 2.8f);
+        agent.isStopped = false;
+        investigateTarget = splashOrigin;
+        agent.SetDestination(splashOrigin);
+        remainingBranches = searchBranchesToInspect + 1;
+        isPausedSearching = false;
+        SetChasing(false);
+    }
+
     // ---------------- Vision & Flashlight ----------------
 
     bool CanSeePlayer()
@@ -944,29 +1020,59 @@ public class VillainAI : MonoBehaviour
 
         bool isLightOn = cachedFlashlight != null && cachedFlashlight.IsOn;
         float currentDistance = isLightOn ? viewDistanceFlashlight : viewDistance;
-        float currentAngle = isLightOn ? Mathf.Min(150f, viewAngle * 1.3f) : viewAngle;
+        float currentAngle = isLightOn ? Mathf.Min(160f, viewAngle * 1.3f) : viewAngle;
 
         Vector3 eyes = transform.position + Vector3.up * eyeHeight;
-        Vector3 target = player.position + Vector3.up * 1f;
-        Vector3 dir = target - eyes;
+        Vector3 playerPos = player.position;
 
-        Vector3 flatDir = new Vector3(player.position.x - transform.position.x, 0f, player.position.z - transform.position.z);
+        Vector3 flatDir = new Vector3(playerPos.x - transform.position.x, 0f, playerPos.z - transform.position.z);
         float horizDist = flatDir.magnitude;
         if (horizDist > currentDistance) return false;
 
-        // Measure horizontal XZ angle so towering 2.2m eye height never causes downward pitch at close range to fail FOV check!
-        // Also allow 360-degree proximity awareness within 2.4m if unobstructed.
+        // Allow 360-degree proximity awareness within 2.8m if unobstructed
         Vector3 flatForward = new Vector3(transform.forward.x, 0f, transform.forward.z);
-        if (horizDist > 2.4f && flatForward.sqrMagnitude > 0.01f && flatDir.sqrMagnitude > 0.01f)
+        if (horizDist > 2.8f && flatForward.sqrMagnitude > 0.01f && flatDir.sqrMagnitude > 0.01f)
         {
             if (Vector3.Angle(flatForward, flatDir) > currentAngle * 0.5f) return false;
         }
 
-        // Line-of-sight raycast
-        if (Physics.Raycast(eyes, dir.normalized, out RaycastHit hit, dir.magnitude + 0.5f, ~0, QueryTriggerInteraction.Ignore))
+        // Multi-point line-of-sight test: Head (1.6m), Chest (1.05m), Hips (0.50m)
+        Vector3[] checkTargets = new Vector3[]
         {
-            return hit.transform == player || hit.transform.IsChildOf(player) || player.IsChildOf(hit.transform);
+            playerPos + Vector3.up * 1.60f,
+            playerPos + Vector3.up * 1.05f,
+            playerPos + Vector3.up * 0.50f
+        };
+
+        for (int i = 0; i < checkTargets.Length; i++)
+        {
+            Vector3 target = checkTargets[i];
+            Vector3 dir = target - eyes;
+            float targetDist = dir.magnitude;
+            if (targetDist <= 0.05f) return true;
+
+            Vector3 normDir = dir / targetDist;
+            Vector3 rayStart = eyes + normDir * 0.35f; // offset past monster's own body
+            float rayLen = Mathf.Max(0.1f, targetDist - 0.40f);
+
+            int hitCount = Physics.RaycastNonAlloc(rayStart, normDir, sightRaycastBuffer, rayLen, ~0, QueryTriggerInteraction.Ignore);
+            bool blocked = false;
+
+            for (int h = 0; h < hitCount; h++)
+            {
+                Transform hitT = sightRaycastBuffer[h].transform;
+                if (hitT == null) continue;
+                if (hitT == transform || hitT.IsChildOf(transform)) continue;
+                if (hitT == player || hitT.IsChildOf(player)) continue;
+                if (hitT.name.StartsWith("Chalk_")) continue;
+
+                blocked = true;
+                break;
+            }
+
+            if (!blocked) return true;
         }
+
         return false;
     }
 

@@ -58,6 +58,15 @@ namespace StarterAssets
         private Vector2 m_AccumulatedLookDelta;
         private bool m_HasLookDelta;
 
+        private VisualElement m_JoystickElement;
+        private VisualElement m_SprintButton;
+        private VisualElement m_FlashlightButton;
+        private VisualElement m_JumpButton;
+
+        private Rect m_AppliedSafeArea;
+        private int m_AppliedScreenWidth;
+        private int m_AppliedScreenHeight;
+
         public static TouchscreenInput Instance { get; private set; }
 
         public void SetVisible(bool visible)
@@ -87,24 +96,26 @@ namespace StarterAssets
 
             TouchSensitivity = Mathf.Clamp(PlayerPrefs.GetFloat("backrooms.sensitivity", 1f), 0.1f, 2f);
 
-            var safeArea = Screen.safeArea;
             var root = m_Document.rootVisualElement;
-
-            root.style.position = Position.Absolute;
-            root.style.left = safeArea.xMin;
-            root.style.right = Screen.width - safeArea.xMax;
-            root.style.top = Screen.height - safeArea.yMax;
-            root.style.bottom = safeArea.yMin;
+            if (root != null)
+            {
+                root.style.position = Position.Absolute;
+                root.style.left = 0f;
+                root.style.right = 0f;
+                root.style.top = 0f;
+                root.style.bottom = 0f;
+            }
         }
 
         private void Start()
         {
-            var root = m_Document.rootVisualElement;
+            var root = m_Document != null ? m_Document.rootVisualElement : null;
+            if (root == null) return;
 
-            var joystickMove = root.Q<VisualElement>("JoystickMove");
-            if (joystickMove != null)
+            m_JoystickElement = root.Q<VisualElement>("JoystickMove");
+            if (m_JoystickElement != null)
             {
-                m_MoveJoystick = new VirtualJoystick(joystickMove);
+                m_MoveJoystick = new VirtualJoystick(m_JoystickElement);
                 m_MoveJoystick.JoystickEvent.AddListener(mov =>
                 {
                     MoveEvent?.Invoke(mov * MoveMagnitudeMultiplier);
@@ -132,28 +143,126 @@ namespace StarterAssets
                 }
             }
 
-            var jumpButton = root.Q<VisualElement>("ButtonJump");
-            if (jumpButton != null)
+            m_JumpButton = root.Q<VisualElement>("ButtonJump");
+            if (m_JumpButton != null)
             {
-                jumpButton.RegisterCallback<PointerEnterEvent>(evt => { JumpEvent?.Invoke(true); });
-                jumpButton.RegisterCallback<PointerLeaveEvent>(evt => { JumpEvent?.Invoke(false); });
-                jumpButton.RegisterCallback<PointerDownEvent>(evt => { JumpEvent?.Invoke(true); });
-                jumpButton.RegisterCallback<PointerUpEvent>(evt => { JumpEvent?.Invoke(false); });
+                m_JumpButton.RegisterCallback<PointerDownEvent>(evt =>
+                {
+                    m_JumpButton.CapturePointer(evt.pointerId);
+                    JumpEvent?.Invoke(true);
+                });
+                m_JumpButton.RegisterCallback<PointerUpEvent>(evt =>
+                {
+                    if (m_JumpButton.HasPointerCapture(evt.pointerId))
+                        m_JumpButton.ReleasePointer(evt.pointerId);
+                    JumpEvent?.Invoke(false);
+                });
+                m_JumpButton.RegisterCallback<PointerCancelEvent>(evt =>
+                {
+                    if (m_JumpButton.HasPointerCapture(evt.pointerId))
+                        m_JumpButton.ReleasePointer(evt.pointerId);
+                    JumpEvent?.Invoke(false);
+                });
+                m_JumpButton.RegisterCallback<PointerCaptureOutEvent>(evt =>
+                {
+                    JumpEvent?.Invoke(false);
+                });
             }
 
-            var sprintButton = root.Q<VisualElement>("ButtonSprint");
-            if (sprintButton != null)
+            m_SprintButton = root.Q<VisualElement>("ButtonSprint");
+            if (m_SprintButton != null)
             {
-                sprintButton.RegisterCallback<PointerEnterEvent>(evt => { SprintEvent?.Invoke(true); });
-                sprintButton.RegisterCallback<PointerLeaveEvent>(evt => { SprintEvent?.Invoke(false); });
-                sprintButton.RegisterCallback<PointerDownEvent>(evt => { SprintEvent?.Invoke(true); });
-                sprintButton.RegisterCallback<PointerUpEvent>(evt => { SprintEvent?.Invoke(false); });
+                m_SprintButton.RegisterCallback<PointerDownEvent>(evt =>
+                {
+                    m_SprintButton.CapturePointer(evt.pointerId);
+                    SprintEvent?.Invoke(true);
+                });
+                m_SprintButton.RegisterCallback<PointerUpEvent>(evt =>
+                {
+                    if (m_SprintButton.HasPointerCapture(evt.pointerId))
+                        m_SprintButton.ReleasePointer(evt.pointerId);
+                    SprintEvent?.Invoke(false);
+                });
+                m_SprintButton.RegisterCallback<PointerCancelEvent>(evt =>
+                {
+                    if (m_SprintButton.HasPointerCapture(evt.pointerId))
+                        m_SprintButton.ReleasePointer(evt.pointerId);
+                    SprintEvent?.Invoke(false);
+                });
+                m_SprintButton.RegisterCallback<PointerCaptureOutEvent>(evt =>
+                {
+                    SprintEvent?.Invoke(false);
+                });
             }
 
             var flashlightButton = root.Q<VisualElement>("ButtonFlashlight");
             if (flashlightButton != null)
             {
                 SetupFlashlightButton(flashlightButton);
+            }
+
+            UpdateSafeArea();
+        }
+
+        private void UpdateSafeArea()
+        {
+            if (m_Document == null) return;
+            var root = m_Document.rootVisualElement;
+            if (root == null) return;
+
+            float panelWidth = root.resolvedStyle.width;
+            float panelHeight = root.resolvedStyle.height;
+            if (float.IsNaN(panelWidth) || float.IsNaN(panelHeight) || panelWidth <= 0f || panelHeight <= 0f)
+                return;
+
+            Rect safeArea = Screen.safeArea;
+            if (safeArea.width <= 0f || safeArea.height <= 0f)
+                safeArea = new Rect(0f, 0f, Screen.width, Screen.height);
+
+            if (safeArea == m_AppliedSafeArea &&
+                Screen.width == m_AppliedScreenWidth &&
+                Screen.height == m_AppliedScreenHeight)
+                return;
+
+            m_AppliedSafeArea = safeArea;
+            m_AppliedScreenWidth = Screen.width;
+            m_AppliedScreenHeight = Screen.height;
+
+            float toPanelX = panelWidth / Mathf.Max(1f, Screen.width);
+            float toPanelY = panelHeight / Mathf.Max(1f, Screen.height);
+
+            float insetLeft = Mathf.Max(0f, safeArea.xMin * toPanelX);
+            float insetRight = Mathf.Max(0f, (Screen.width - safeArea.xMax) * toPanelX);
+            float insetBottom = Mathf.Max(0f, safeArea.yMin * toPanelY);
+
+            root.style.position = Position.Absolute;
+            root.style.left = 0f;
+            root.style.right = 0f;
+            root.style.top = 0f;
+            root.style.bottom = 0f;
+
+            if (m_JoystickElement != null)
+            {
+                m_JoystickElement.style.left = 30f + insetLeft;
+                m_JoystickElement.style.bottom = 20f + insetBottom;
+            }
+
+            if (m_SprintButton != null)
+            {
+                m_SprintButton.style.right = 40f + insetRight;
+                m_SprintButton.style.bottom = 30f + insetBottom;
+            }
+
+            if (m_FlashlightButton != null)
+            {
+                m_FlashlightButton.style.right = 40f + insetRight;
+                m_FlashlightButton.style.bottom = 160f + insetBottom;
+            }
+
+            if (m_JumpButton != null)
+            {
+                m_JumpButton.style.right = 40f + insetRight;
+                m_JumpButton.style.bottom = 285f + insetBottom;
             }
         }
 
@@ -175,8 +284,6 @@ namespace StarterAssets
         {
             TouchSensitivity = Mathf.Clamp(val, 0.1f, 2f);
         }
-
-        private VisualElement m_FlashlightButton;
 
         private void SetupFlashlightButton(VisualElement btn)
         {
@@ -277,6 +384,8 @@ namespace StarterAssets
 
         private void Update()
         {
+            UpdateSafeArea();
+
             if (m_ActiveLookPointerId != -1)
             {
                 if (m_HasLookDelta)
@@ -315,6 +424,8 @@ namespace StarterAssets
             BaseElement.RegisterCallback<PointerDownEvent>(HandlePress);
             BaseElement.RegisterCallback<PointerMoveEvent>(HandleDrag);
             BaseElement.RegisterCallback<PointerUpEvent>(HandleRelease);
+            BaseElement.RegisterCallback<PointerCancelEvent>(HandleCancel);
+            BaseElement.RegisterCallback<PointerCaptureOutEvent>(HandleCaptureOut);
         }
 
         void HandlePress(PointerDownEvent evt)
@@ -324,11 +435,29 @@ namespace StarterAssets
 
         void HandleRelease(PointerUpEvent evt)
         {
-            BaseElement.ReleasePointer(evt.pointerId);
+            if (BaseElement.HasPointerCapture(evt.pointerId))
+                BaseElement.ReleasePointer(evt.pointerId);
 
+            ResetHandle();
+        }
+
+        void HandleCancel(PointerCancelEvent evt)
+        {
+            if (BaseElement.HasPointerCapture(evt.pointerId))
+                BaseElement.ReleasePointer(evt.pointerId);
+
+            ResetHandle();
+        }
+
+        void HandleCaptureOut(PointerCaptureOutEvent evt)
+        {
+            ResetHandle();
+        }
+
+        void ResetHandle()
+        {
             Thumbstick.style.left = Length.Percent(50);
             Thumbstick.style.top = Length.Percent(50);
-
             JoystickEvent.Invoke(Vector2.zero);
         }
 

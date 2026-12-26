@@ -44,8 +44,8 @@ public class BackroomsRoomGenerator : MonoBehaviour
     public bool panelLights = true;
     [Tooltip("Upper bound on active point lights in the whole level. Dynamic distance culling guarantees 60+ FPS on mobile regardless.")]
     public int maxPanelLights = 60;
-    public float panelLightIntensity = 1.95f;
-    public float panelLightRange = 8.2f;
+    public float panelLightIntensity = 2.4f;
+    public float panelLightRange = 10f;
     public Color panelLightColor = new Color(1.0f, 0.94f, 0.76f);
     [Tooltip("Chance a panel light is a dying fluorescent that randomly stutters and strikes.")]
     [Range(0f, 1f)] public float panelFlickerChance = 0.18f;
@@ -153,6 +153,7 @@ public class BackroomsRoomGenerator : MonoBehaviour
     bool[,] roomCell;
     readonly List<RectInt> rooms = new List<RectInt>();
     readonly HashSet<long> ventEdges = new HashSet<long>();
+    readonly HashSet<Vector2Int> occupiedFeatureCells = new HashSet<Vector2Int>();
     readonly List<Vector3> tableTopSpots = new List<Vector3>();
     Transform root;
     Vector2Int reservedExitCell = new Vector2Int(-99, -99);
@@ -161,6 +162,9 @@ public class BackroomsRoomGenerator : MonoBehaviour
 
     void Start()
     {
+        EnsureAtmosphere();
+        EnsureVHSGlitch();
+
         if (enableHousePrologue && Application.isPlaying)
         {
             HousePrologueDirector prologue = GetComponent<HousePrologueDirector>();
@@ -183,7 +187,69 @@ public class BackroomsRoomGenerator : MonoBehaviour
         else
         {
             Generate();
+            if (Application.isPlaying)
+            {
+                StartCoroutine(PlayDirectLevel0WakeRoutine());
+            }
         }
+    }
+
+    System.Collections.IEnumerator PlayDirectLevel0WakeRoutine()
+    {
+        Transform targetPlayer = player;
+        if (targetPlayer == null)
+        {
+            GameObject p = GameObject.FindGameObjectWithTag("Player");
+            if (p != null) targetPlayer = p.transform;
+        }
+        var fpc = targetPlayer != null ? targetPlayer.GetComponent<StarterAssets.FirstPersonController>() : null;
+
+        GameObject wakeGo = new GameObject("DirectWakeObjective_HUD");
+        var doc = wakeGo.AddComponent<UnityEngine.UIElements.UIDocument>();
+        var settings = Resources.Load<UnityEngine.UIElements.PanelSettings>("MenuPanelSettings");
+        if (settings != null) doc.panelSettings = settings;
+
+        var uiRoot = doc.rootVisualElement;
+        uiRoot.pickingMode = UnityEngine.UIElements.PickingMode.Ignore;
+        uiRoot.style.position = UnityEngine.UIElements.Position.Absolute;
+        uiRoot.style.width = UnityEngine.UIElements.Length.Percent(100);
+        uiRoot.style.height = UnityEngine.UIElements.Length.Percent(100);
+        uiRoot.style.alignItems = UnityEngine.UIElements.Align.Center;
+        uiRoot.style.justifyContent = UnityEngine.UIElements.Justify.Center;
+
+        var lbl = new UnityEngine.UIElements.Label("YOU HAVE TO FIND THE EXIT");
+        lbl.pickingMode = UnityEngine.UIElements.PickingMode.Ignore;
+        Font monoFont = Resources.Load<Font>("Fonts/RobotoMono-Regular");
+        if (monoFont != null) lbl.style.unityFontDefinition = new UnityEngine.UIElements.StyleFontDefinition(monoFont);
+        lbl.style.fontSize = 36f;
+        lbl.style.unityFontStyleAndWeight = FontStyle.Bold;
+        lbl.style.letterSpacing = 8f;
+        lbl.style.color = new Color(0.95f, 0.92f, 0.55f, 1f);
+        lbl.style.backgroundColor = new Color(0.03f, 0.04f, 0.02f, 0.72f);
+        lbl.style.paddingLeft = 26f;
+        lbl.style.paddingRight = 26f;
+        lbl.style.paddingTop = 14f;
+        lbl.style.paddingBottom = 14f;
+        lbl.style.borderLeftWidth = 3f;
+        lbl.style.borderLeftColor = new Color(0.95f, 0.92f, 0.55f, 0.9f);
+        lbl.style.opacity = 0f;
+        uiRoot.Add(lbl);
+
+        if (fpc != null) fpc.SetPitch(-45f);
+
+        float elapsed = 0f;
+        const float dur = 3.5f;
+        while (elapsed < dur)
+        {
+            elapsed += Time.deltaTime;
+            float norm = Mathf.Clamp01(elapsed / dur);
+            float alpha = norm < 0.35f ? (norm / 0.35f) : (norm < 0.65f ? 1f : 1f - (norm - 0.65f) / 0.35f);
+            lbl.style.opacity = Mathf.Clamp01(alpha);
+            if (fpc != null) fpc.SetPitch(Mathf.Lerp(-45f, 0f, norm));
+            yield return null;
+        }
+
+        Destroy(wakeGo);
     }
 
     [ContextMenu("Regenerate")]
@@ -488,6 +554,7 @@ public class BackroomsRoomGenerator : MonoBehaviour
 
                     if (hasVent)
                     {
+                        occupiedFeatureCells.Add(new Vector2Int(x, z));
                         BuildWallWithVentHole(edge, dir, alongX);
                         Vector3 inward = -dir;
                         Vector3 innerFacePos = edge + inward * (wallThickness / 2f);
@@ -502,9 +569,14 @@ public class BackroomsRoomGenerator : MonoBehaviour
                     }
                     else
                     {
-                        Vector3 scale = alongX ? new Vector3(tileSize + wallThickness, wallHeight, wallThickness)
-                                               : new Vector3(wallThickness, wallHeight, tileSize + wallThickness);
-                        Box("Wall", new Vector3(edge.x, wallHeight / 2f, edge.z), scale, wallMaterial, false);
+                        // Micro-offset thickness/height by parity & orientation to eliminate coplanar Z-fighting at tile seams & corners
+                        float parityOffset = (((x + z) & 1) == 0) ? 0f : 0.003f;
+                        float hOffset = alongX ? 0f : -0.002f;
+                        float t = wallThickness + parityOffset;
+                        float h = wallHeight + hOffset;
+                        Vector3 scale = alongX ? new Vector3(tileSize + wallThickness, h, t)
+                                               : new Vector3(t, h, tileSize + wallThickness);
+                        Box("Wall", new Vector3(edge.x, h / 2f, edge.z), scale, wallMaterial, false);
 
                         if (baseboardMaterial != null)
                         {
@@ -529,6 +601,7 @@ public class BackroomsRoomGenerator : MonoBehaviour
     void SelectVentSlots()
     {
         ventEdges.Clear();
+        occupiedFeatureCells.Clear();
         if (!enableWallVents || maxVents <= 0) return;
 
         int[] dx = { 0, 0, 1, -1 };
@@ -876,8 +949,17 @@ public class BackroomsRoomGenerator : MonoBehaviour
         Material frameMat = GetTrofferFrameMaterial();
 
         int effectiveMaxLights = maxPanelLights;
-        if (GameSettings.QualityLevel == 0) effectiveMaxLights = Mathf.Min(maxPanelLights, 20);
-        else if (GameSettings.QualityLevel == 1) effectiveMaxLights = Mathf.Min(maxPanelLights, 38);
+        if (PlatformUtils.IsMobile)
+        {
+            if (GameSettings.QualityLevel <= 0) effectiveMaxLights = Mathf.Min(maxPanelLights, 12);
+            else if (GameSettings.QualityLevel == 1) effectiveMaxLights = Mathf.Min(maxPanelLights, 18);
+            else effectiveMaxLights = Mathf.Min(maxPanelLights, 28);
+        }
+        else
+        {
+            if (GameSettings.QualityLevel == 0) effectiveMaxLights = Mathf.Min(maxPanelLights, 20);
+            else if (GameSettings.QualityLevel == 1) effectiveMaxLights = Mathf.Min(maxPanelLights, 38);
+        }
 
         int stride = Mathf.Max(1, Mathf.CeilToInt(cells.Count / (float)Mathf.Max(1, effectiveMaxLights)));
 
@@ -1068,8 +1150,9 @@ public class BackroomsRoomGenerator : MonoBehaviour
                 if (!floor[x, z]) continue;
                 if (!decorateCorridors && !roomCell[x, z]) continue;
                 if (Mathf.Abs(spawnCell.x - x) <= 1 && Mathf.Abs(spawnCell.y - z) <= 1) continue;
-                // Keep the exit door area completely clear of furniture props
+                // Keep the exit door area and doors/lockers/vents clear of furniture props
                 if (reservedExitCell.x >= 0 && Mathf.Abs(reservedExitCell.x - x) <= 2 && Mathf.Abs(reservedExitCell.y - z) <= 2) continue;
+                if (occupiedFeatureCells.Contains(new Vector2Int(x, z))) continue;
                 cells.Add(new Vector2Int(x, z));
             }
         }
@@ -1344,7 +1427,8 @@ public class BackroomsRoomGenerator : MonoBehaviour
         // Never bury a prop so deep that nothing pokes out of the wall.
         embed = Mathf.Min(embed, halfAlong * 0.9f);
 
-        Vector3 wallPlane = cellCenter + dir * (tileSize * 0.5f);
+        // Mount against the inner wall face (not the wall centerline) so thin wall props stay visible
+        Vector3 wallPlane = cellCenter + dir * (tileSize * 0.5f - wallThickness * 0.5f);
         Vector3 target = wallPlane - dir * (halfAlong - embed);
         target.y = Random.Range(minCenterY, maxCenterY);
 
@@ -1433,6 +1517,10 @@ public class BackroomsRoomGenerator : MonoBehaviour
         Renderer[] renderers = g.GetComponentsInChildren<Renderer>();
         if (renderers == null || renderers.Length == 0) return;
 
+        // Compute tight local-space bounds by temporarily unrotating the prop
+        Quaternion savedRot = g.transform.rotation;
+        g.transform.rotation = Quaternion.identity;
+
         Bounds b = renderers[0].bounds;
         for (int i = 1; i < renderers.Length; i++)
             b.Encapsulate(renderers[i].bounds);
@@ -1446,6 +1534,8 @@ public class BackroomsRoomGenerator : MonoBehaviour
             scale.y != 0 ? Mathf.Abs(worldSize.y / scale.y) : worldSize.y,
             scale.z != 0 ? Mathf.Abs(worldSize.z / scale.z) : worldSize.z
         );
+
+        g.transform.rotation = savedRot;
     }
 
     // ---------------- Wall Decals (Horror Markings) ----------------
@@ -1540,6 +1630,8 @@ public class BackroomsRoomGenerator : MonoBehaviour
         decalsParent.transform.SetParent(root, false);
         IgnoreForNavMesh(decalsParent);
 
+        Dictionary<Material, Material> cleanDecalMaterials = new Dictionary<Material, Material>();
+        Physics.SyncTransforms();
         int decalsPlaced = 0;
         int matIndex = 0;
 
@@ -1553,54 +1645,84 @@ public class BackroomsRoomGenerator : MonoBehaviour
             float chance = slot.isDeadEnd ? deadEndDecalChance : wallDecalChance;
             if (Random.value > chance) continue;
 
-            Vector3 dir = new Vector3(dx[slot.d], 0, dz[slot.d]);
-            Vector3 inward = -dir;
-            Vector3 edge = CellCenter(slot.x, slot.z) + dir * (tileSize / 2f);
-
-            // Position flush on inner face (+0.006m into room to prevent z-fighting with the wall)
-            Vector3 decalPos = edge + inward * (wallThickness / 2f + 0.006f);
-
-            // Realistic chest / eye level placement (1.25m to 1.75m)
-            decalPos.y = Random.Range(1.25f, 1.75f);
-
-            // Lateral offset along the wall plane
-            Vector3 lateral = Vector3.Cross(Vector3.up, inward);
-            float maxOffset = (tileSize * 0.5f) - 0.45f;
-            if (maxOffset > 0.05f)
-            {
-                decalPos += lateral * Random.Range(-maxOffset, maxOffset);
-            }
-
-            Material chosenMat = matPool[matIndex % matPool.Count];
+            Material baseMat = matPool[matIndex % matPool.Count];
             matIndex++;
 
-            GameObject quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            quad.name = $"Decal_{chosenMat.name}_{decalsPlaced}";
-            quad.transform.SetParent(decalsParent.transform, false);
-            quad.transform.position = decalPos;
+            if (!cleanDecalMaterials.TryGetValue(baseMat, out Material chosenMat))
+            {
+                chosenMat = new Material(baseMat) { name = baseMat.name + "_CleanDecal" };
+                chosenMat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+                if (chosenMat.HasProperty("_SrcBlend")) chosenMat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+                if (chosenMat.HasProperty("_DstBlend")) chosenMat.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+                if (chosenMat.HasProperty("_SrcBlendAlpha")) chosenMat.SetInt("_SrcBlendAlpha", (int)BlendMode.SrcAlpha);
+                if (chosenMat.HasProperty("_DstBlendAlpha")) chosenMat.SetInt("_DstBlendAlpha", (int)BlendMode.OneMinusSrcAlpha);
+                if (chosenMat.HasProperty("_SpecularHighlights")) chosenMat.SetFloat("_SpecularHighlights", 0f);
+                if (chosenMat.HasProperty("_EnvironmentReflections")) chosenMat.SetFloat("_EnvironmentReflections", 0f);
+                if (chosenMat.HasProperty("_ReceiveShadows")) chosenMat.SetFloat("_ReceiveShadows", 0f);
+                cleanDecalMaterials[baseMat] = chosenMat;
+            }
 
-            // In Unity Quad, normal is -Vector3.forward. Setting forward = dir makes -forward = inward (faces into room)
-            quad.transform.rotation = Quaternion.LookRotation(dir, Vector3.up);
-
-            // Eerie subtle hand-painted angle tilt
-            quad.transform.Rotate(0f, 0f, Random.Range(-4.5f, 4.5f), Space.Self);
-
-            // Compute aspect ratio dynamically from material's texture
+            // Compute aspect ratio and strictly clamp dimensions inside a single wall segment
             float aspect = 1f;
             Texture mainTex = chosenMat.mainTexture != null ? chosenMat.mainTexture : (chosenMat.HasProperty("_BaseMap") ? chosenMat.GetTexture("_BaseMap") : null);
             if (mainTex != null && mainTex.height > 0)
             {
                 aspect = (float)mainTex.width / mainTex.height;
             }
-            else if (chosenMat.name.Contains("dont_look_back") || chosenMat.name.Contains("no_exit") ||
-                     chosenMat.name.Contains("it_sees_you") || chosenMat.name.Contains("run") ||
-                     chosenMat.name.Contains("help_us"))
+            else if (baseMat.name.Contains("dont_look_back") || baseMat.name.Contains("no_exit") ||
+                     baseMat.name.Contains("it_sees_you") || baseMat.name.Contains("run") ||
+                     baseMat.name.Contains("help_us"))
             {
                 aspect = 2f;
             }
 
-            float baseHeight = Random.Range(0.85f, 1.25f);
-            float baseWidth = baseHeight * aspect;
+            float baseHeight = Random.Range(0.75f, 1.10f);
+            float baseWidth = Mathf.Min(baseHeight * aspect, Mathf.Max(0.5f, tileSize - 0.55f));
+            baseHeight = baseWidth / Mathf.Max(0.1f, aspect);
+
+            Vector3 dir = new Vector3(dx[slot.d], 0, dz[slot.d]);
+            Vector3 inward = -dir;
+            Vector3 edge = CellCenter(slot.x, slot.z) + dir * (tileSize / 2f);
+
+            // Position flush on inner face (+0.008m into room to prevent z-fighting with the wall)
+            Vector3 decalPos = edge + inward * (wallThickness / 2f + 0.008f);
+
+            // Vertical clamp strictly between baseboard (0.25m) and ceiling (wallHeight - 0.25m)
+            float minY = 0.25f + baseHeight * 0.5f;
+            float maxY = Mathf.Max(minY, wallHeight - 0.25f - baseHeight * 0.5f);
+            float lowY = Mathf.Clamp(1.25f, minY, maxY);
+            float highY = Mathf.Clamp(1.75f, lowY, maxY);
+            decalPos.y = Random.Range(lowY, highY);
+
+            // Safe lateral offset so left/right edges never cross the tile/corner wall boundary
+            Vector3 lateral = Vector3.Cross(Vector3.up, inward).normalized;
+            float maxLateralOffset = Mathf.Max(0f, (tileSize * 0.5f) - (baseWidth * 0.5f) - 0.18f);
+            if (maxLateralOffset > 0.02f)
+            {
+                decalPos += lateral * Random.Range(-maxLateralOffset, maxLateralOffset);
+            }
+
+            Quaternion decalRot = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(0f, 0f, Random.Range(-4.5f, 4.5f));
+            Vector3 qRight = decalRot * Vector3.right;
+            Vector3 qUp = decalRot * Vector3.up;
+            float halfW = baseWidth * 0.5f;
+            float halfH = baseHeight * 0.5f;
+
+            // Verify all 4 quad corners actually sit over solid wall geometry (never hanging into open air or doorways)
+            Vector3 rayOffset = inward * 0.08f;
+            bool allCornersOnWall =
+                Physics.Raycast(decalPos + qRight * halfW + qUp * halfH + rayOffset, dir, 0.22f, ~0, QueryTriggerInteraction.Ignore) &&
+                Physics.Raycast(decalPos - qRight * halfW + qUp * halfH + rayOffset, dir, 0.22f, ~0, QueryTriggerInteraction.Ignore) &&
+                Physics.Raycast(decalPos + qRight * halfW - qUp * halfH + rayOffset, dir, 0.22f, ~0, QueryTriggerInteraction.Ignore) &&
+                Physics.Raycast(decalPos - qRight * halfW - qUp * halfH + rayOffset, dir, 0.22f, ~0, QueryTriggerInteraction.Ignore);
+
+            if (!allCornersOnWall) continue;
+
+            GameObject quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            quad.name = $"Decal_{baseMat.name}_{decalsPlaced}";
+            quad.transform.SetParent(decalsParent.transform, false);
+            quad.transform.position = decalPos;
+            quad.transform.rotation = decalRot;
             quad.transform.localScale = new Vector3(baseWidth, baseHeight, 1f);
 
             // Remove default collider
@@ -1614,7 +1736,7 @@ public class BackroomsRoomGenerator : MonoBehaviour
             MeshRenderer mr = quad.GetComponent<MeshRenderer>();
             mr.sharedMaterial = chosenMat;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            mr.receiveShadows = true;
+            mr.receiveShadows = false;
             mr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
             mr.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
 
@@ -2106,7 +2228,8 @@ public class BackroomsRoomGenerator : MonoBehaviour
             foreach (var cand in candidates)
             {
                 Vector3 cCenter = CellCenter(cand.x, cand.z);
-                Vector3 wallOffset = new Vector3(edx[cand.side], 0f, edz[cand.side]) * (tileSize * 0.46f);
+                if (occupiedFeatureCells.Contains(new Vector2Int(cand.x, cand.z))) continue;
+                Vector3 wallOffset = new Vector3(edx[cand.side], 0f, edz[cand.side]) * (tileSize * 0.5f - wallThickness * 0.5f);
                 Vector3 testPos = cCenter + wallOffset;
                 Quaternion testRot = Quaternion.Euler(0f, eyaw[cand.side], 0f);
 
@@ -2154,7 +2277,8 @@ public class BackroomsRoomGenerator : MonoBehaviour
             SpawnSmilyHoundAtExit(finalPos, finalRot);
         }
 
-        // Safety clear: remove any stray colliders in front of the doorway threshold
+        // Safety clear: remove only stray loose decoration props in front of the doorway threshold
+        // (never destroy containers like FloodedZones_Container / AlmondWaterPickups, baked pillars, vents, lockers, or doors)
         Vector3 doorClearArea = finalPos + finalRot * new Vector3(0f, 0f, -0.8f);
         Collider[] overlaps = Physics.OverlapSphere(doorClearArea, 1.4f);
         foreach (Collider col in overlaps)
@@ -2165,7 +2289,14 @@ public class BackroomsRoomGenerator : MonoBehaviour
                 !t.name.Contains("Exit") &&
                 !t.name.Contains("Wall") &&
                 !t.name.Contains("Floor") &&
-                !t.name.Contains("GeneratedMesh"))
+                !t.name.Contains("GeneratedMesh") &&
+                !t.name.Contains("Chunk") &&
+                !t.name.Contains("Pillar") &&
+                !t.name.Contains("Flooded") &&
+                !t.name.Contains("Almond") &&
+                !t.name.Contains("Vent") &&
+                !t.name.Contains("Locker") &&
+                !t.name.Contains("Door"))
             {
                 Destroy(t.gameObject);
             }
@@ -2342,9 +2473,15 @@ public class BackroomsRoomGenerator : MonoBehaviour
 
     void EnsureVHSGlitch()
     {
-        if (FindAnyObjectByType<CameraVHSGlitch>() != null) return;
+        if (FindAnyObjectByType<CameraVHSGlitch>() == null)
+        {
+            new GameObject("Camera VHS Glitch").AddComponent<CameraVHSGlitch>();
+        }
 
-        new GameObject("Camera VHS Glitch").AddComponent<CameraVHSGlitch>();
+        if (FindAnyObjectByType<EntityAwarenessDirector>() == null)
+        {
+            new GameObject("Entity Awareness Director").AddComponent<EntityAwarenessDirector>();
+        }
     }
 
     void EnsurePlayerMotion()
@@ -2728,12 +2865,26 @@ public class BackroomsRoomGenerator : MonoBehaviour
             {
                 RoomBoundaryEdge edge = edges[i];
 
+                // Skip adjacent side-by-side edges so two 1.95m swinging doors never overlap
+                bool tooCloseToExistingDoor = false;
+                for (int p = 0; p < placedDoorPositions.Count; p++)
+                {
+                    if (Vector3.Distance(edge.edgePos, placedDoorPositions[p]) < tileSize * 1.15f)
+                    {
+                        tooCloseToExistingDoor = true;
+                        break;
+                    }
+                }
+                if (tooCloseToExistingDoor) continue;
+
                 BuildDoorwayWall(edge.edgePos, edge.outwardDir, edge.alongX, doorwayWidth, doorwayHeight);
 
                 BackroomsDoor door = BackroomsDoor.Create(root, edge.edgePos, edge.outwardDir,
                                                          doorwayWidth, doorwayHeight, doorWoodMaterial, doorFrameMaterial);
                 door.autoCloseDelay = doorStayOpenSeconds;
                 placedDoorPositions.Add(edge.edgePos);
+                occupiedFeatureCells.Add(new Vector2Int(edge.rx, edge.rz));
+                occupiedFeatureCells.Add(new Vector2Int(edge.cx, edge.cz));
             }
 
             // Scatter hideable Locker inside this enclosed room
@@ -2855,16 +3006,21 @@ public class BackroomsRoomGenerator : MonoBehaviour
         {
             for (int d = 0; d < 4; d++)
             {
+                long edgeKey = ((long)c.x << 32) | ((long)c.y << 16) | (long)d;
+                if (ventEdges.Contains(edgeKey)) continue;
+
                 int nx = c.x + dx[d];
                 int nz = c.y + dz[d];
 
                 if (!IsFloor(nx, nz))
                 {
                     Vector3 backDir = new Vector3(dx[d], 0, dz[d]);
-                    Vector3 lockerPos = CellCenter(c.x, c.y) + backDir * (tileSize * 0.5f - LockerHideSpot.LockerDepth * 0.5f);
+                    // Flush against the inner wall face (subtract half wallThickness so locker doesn't clip 12.5cm into wall)
+                    Vector3 lockerPos = CellCenter(c.x, c.y) + backDir * (tileSize * 0.5f - wallThickness * 0.5f - LockerHideSpot.LockerDepth * 0.5f - 0.01f);
                     Vector3 facingDir = -backDir;
 
                     LockerHideSpot.Create(root, lockerPos, facingDir, lockerExteriorMaterial, lockerInteriorMaterial);
+                    occupiedFeatureCells.Add(c);
                     return;
                 }
             }

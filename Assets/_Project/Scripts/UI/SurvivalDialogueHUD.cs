@@ -83,6 +83,9 @@ public class SurvivalDialogueHUD : MonoBehaviour
 
     private Transform playerTransform;
     private BackroomsExitZone exitZone;
+    private PlayerNoiseEmitter cachedNoiseEmitter;
+    private StarterAssetsInputs cachedPlayerInputs;
+    private float nextNoiseSearchTime;
 
     private void Awake()
     {
@@ -277,19 +280,21 @@ public class SurvivalDialogueHUD : MonoBehaviour
         // 1. Sprinting detection
         if (!hasTriggeredSprintAlert)
         {
-            var noiseEmitter = FindAnyObjectByType<PlayerNoiseEmitter>();
-            if (noiseEmitter != null)
+            if (cachedNoiseEmitter == null && Time.time >= nextNoiseSearchTime)
             {
-                var inputs = noiseEmitter.GetComponent<StarterAssetsInputs>();
-                if (inputs != null && inputs.sprint && inputs.move.sqrMagnitude > 0.1f)
-                {
-                    hasTriggeredSprintAlert = true;
-                    PostMessage(
-                        "WARNING: HEAVY NOISE",
-                        "Running footsteps vibrate through the floor! Entities will track your noise.",
-                        4.8f,
-                        isAlert: true);
-                }
+                nextNoiseSearchTime = Time.time + 1.0f;
+                cachedNoiseEmitter = FindAnyObjectByType<PlayerNoiseEmitter>();
+                if (cachedNoiseEmitter != null)
+                    cachedPlayerInputs = cachedNoiseEmitter.GetComponent<StarterAssetsInputs>();
+            }
+            if (cachedPlayerInputs != null && cachedPlayerInputs.sprint && cachedPlayerInputs.move.sqrMagnitude > 0.1f)
+            {
+                hasTriggeredSprintAlert = true;
+                PostMessage(
+                    "WARNING: HEAVY NOISE",
+                    "Running footsteps vibrate through the floor! Entities will track your noise.",
+                    4.8f,
+                    isAlert: true);
             }
         }
 
@@ -342,7 +347,6 @@ public class SurvivalDialogueHUD : MonoBehaviour
                 : new Color(0.88f, 0.85f, 0.46f, 1f);  // Liminal yellow-amber
 
             badgeLabel.style.color = accentColor;
-            accentStripe.style.backgroundColor = accentColor;
             banner.style.borderLeftColor = accentColor;
 
             messageLabel.text = "";

@@ -102,6 +102,8 @@ public class PauseMenuController : MonoBehaviour
     VisualElement pauseButton;
     VisualElement guideButton;
     VisualElement card;
+    VisualElement audioCard;
+    VisualElement graphicsCard;
     VisualElement controlsCard;
     VisualElement guideCard;
     Button resumeButton;
@@ -315,10 +317,19 @@ public class PauseMenuController : MonoBehaviour
 
         if (show)
         {
-            if (card != null) card.RemoveFromClassList("is-hidden");
-            if (controlsCard != null) controlsCard.AddToClassList("is-hidden");
-            if (guideCard != null) guideCard.AddToClassList("is-hidden");
+            ShowOnlyCard(card);
             resumeButton?.Focus();
+        }
+    }
+
+    void ShowOnlyCard(VisualElement targetCard)
+    {
+        VisualElement[] allCards = { card, audioCard, graphicsCard, controlsCard, guideCard };
+        foreach (VisualElement c in allCards)
+        {
+            if (c == null) continue;
+            if (c == targetCard) c.RemoveFromClassList("is-hidden");
+            else c.AddToClassList("is-hidden");
         }
     }
 
@@ -341,9 +352,7 @@ public class PauseMenuController : MonoBehaviour
             PauseStateChanged?.Invoke(true);
         }
 
-        if (card != null) card.AddToClassList("is-hidden");
-        if (controlsCard != null) controlsCard.AddToClassList("is-hidden");
-        if (guideCard != null) guideCard.RemoveFromClassList("is-hidden");
+        ShowOnlyCard(guideCard);
 
         if (guideCloseButton != null)
         {
@@ -362,8 +371,7 @@ public class PauseMenuController : MonoBehaviour
     {
         if (openedGuideFromPause)
         {
-            if (guideCard != null) guideCard.AddToClassList("is-hidden");
-            if (card != null) card.RemoveFromClassList("is-hidden");
+            ShowOnlyCard(card);
             resumeButton?.Focus();
         }
         else
@@ -511,28 +519,26 @@ public class PauseMenuController : MonoBehaviour
 
         card.Add(MakeDivider());
 
-        if (showSoundSlider)
-            card.Add(BuildSettingRow("SOUND", GameSettings.MasterVolume, out _, out _,
-                v => GameSettings.SetMasterVolume(v)));
+        // Icon Hub Grid: Audio, Graphics, Controls, Survival Manual
+        VisualElement iconGrid = new VisualElement();
+        iconGrid.AddToClassList("pause-icon-grid");
+        card.Add(iconGrid);
 
-        if (showMusicSlider)
-            card.Add(BuildSettingRow("MUSIC", GameSettings.MusicVolume, out _, out _,
-                ApplyMusicVolume));
+        iconGrid.Add(MakeIconTile("AUDIO", SurvivalManualArtBuilder.GetAudioIcon(), () => ShowOnlyCard(audioCard)));
+        iconGrid.Add(MakeIconTile("GRAPHICS", SurvivalManualArtBuilder.GetGraphicsIcon(), () => ShowOnlyCard(graphicsCard)));
+        iconGrid.Add(MakeIconTile("CONTROLS", SurvivalManualArtBuilder.GetControlsIcon(), () => ShowOnlyCard(controlsCard)));
+        iconGrid.Add(MakeIconTile("MANUAL", SurvivalManualArtBuilder.GetManualIcon(), () => OpenGuide(fromPauseMenu: true)));
 
-        if (showBrightnessSlider)
-            card.Add(BuildSettingRow("BRIGHTNESS", GameSettings.Brightness, out _, out _,
-                v => GameSettings.SetBrightness(v)));
+        card.Add(MakeDivider());
 
-        if (showSensitivitySlider)
-            card.Add(BuildSettingRow("LOOK SENSITIVITY", GameSettings.Sensitivity, out _, out _,
-                v => GameSettings.SetSensitivity(v),
-                minValue: 10f, maxValue: 200f, isSensitivity: true));
+        card.Add(MakeButton(exitLabel, OnExitClicked, danger: true));
 
-        if (showGraphicsOption)
-            card.Add(BuildGraphicsSelector());
+        // Sub-Cards
+        audioCard = BuildAudioCard(card);
+        overlay.Add(audioCard);
 
-        if (showFrameRateOption)
-            card.Add(BuildFrameRateSelector());
+        graphicsCard = BuildGraphicsCard(card);
+        overlay.Add(graphicsCard);
 
         controlsCard = BuildControlsCard(card);
         overlay.Add(controlsCard);
@@ -540,19 +546,78 @@ public class PauseMenuController : MonoBehaviour
         guideCard = BuildGuideCard();
         overlay.Add(guideCard);
 
-        if (showControlsButton)
-        {
-            card.Add(MakeButton("SURVIVAL MANUAL & CONTROLS", () =>
-            {
-                OpenGuide(fromPauseMenu: true);
-            }));
-        }
-
-        card.Add(MakeDivider());
-
-        card.Add(MakeButton(exitLabel, OnExitClicked, danger: true));
-
         ShowMenu(false);
+    }
+
+    Button MakeIconTile(string title, Texture2D iconTex, Action onClick)
+    {
+        Button tile = new Button(onClick);
+        tile.AddToClassList("pause-icon-tile");
+
+        VisualElement icon = new VisualElement();
+        icon.AddToClassList("pause-icon-tile-img");
+        icon.pickingMode = PickingMode.Ignore;
+        if (iconTex != null)
+            icon.style.backgroundImage = new StyleBackground(iconTex);
+        tile.Add(icon);
+
+        Label lbl = MakeLabel(title, "pause-icon-tile-label");
+        lbl.pickingMode = PickingMode.Ignore;
+        tile.Add(lbl);
+
+        return tile;
+    }
+
+    VisualElement BuildAudioCard(VisualElement mainCard)
+    {
+        VisualElement subCard = new VisualElement();
+        subCard.AddToClassList("pause-card");
+        subCard.AddToClassList("is-hidden");
+
+        subCard.Add(MakeLabel("AUDIO SETTINGS", "pause-heading"));
+        subCard.Add(MakeLabel("SIGNAL AMPLIFICATION", "pause-subheading"));
+        subCard.Add(MakeDivider());
+
+        if (showSoundSlider)
+            subCard.Add(BuildSettingRow("MASTER VOLUME", GameSettings.MasterVolume, out _, out _,
+                v => GameSettings.SetMasterVolume(v)));
+
+        if (showMusicSlider)
+            subCard.Add(BuildSettingRow("MUSIC VOLUME", GameSettings.MusicVolume, out _, out _,
+                ApplyMusicVolume));
+
+        subCard.Add(MakeDivider());
+        subCard.Add(MakeButton("BACK", () => ShowOnlyCard(mainCard)));
+
+        return subCard;
+    }
+
+    VisualElement BuildGraphicsCard(VisualElement mainCard)
+    {
+        VisualElement subCard = new VisualElement();
+        subCard.AddToClassList("pause-card");
+        subCard.AddToClassList("is-hidden");
+
+        subCard.Add(MakeLabel("GRAPHICS SETTINGS", "pause-heading"));
+        subCard.Add(MakeLabel("VIDEO & DISPLAY", "pause-subheading"));
+        subCard.Add(MakeDivider());
+
+        if (showBrightnessSlider)
+            subCard.Add(BuildSettingRow("BRIGHTNESS", GameSettings.Brightness, out _, out _,
+                v => GameSettings.SetBrightness(v)));
+
+        if (showGraphicsOption)
+            subCard.Add(BuildGraphicsSelector());
+
+        if (showFrameRateOption)
+            subCard.Add(BuildFrameRateSelector());
+
+        subCard.Add(BuildVSyncSelector());
+
+        subCard.Add(MakeDivider());
+        subCard.Add(MakeButton("BACK", () => ShowOnlyCard(mainCard)));
+
+        return subCard;
     }
 
     /// A labelled slider row with a live percentage readout.
@@ -605,6 +670,7 @@ public class PauseMenuController : MonoBehaviour
         selectorBar.AddToClassList("pause-segmented-bar");
 
         string[] names = QualitySettings.names;
+        bool isMobile = PlatformUtils.IsMobile;
         if (names != null && names.Length > 0)
         {
             int current = GameSettings.QualityLevel >= 0
@@ -615,6 +681,9 @@ public class PauseMenuController : MonoBehaviour
             var buttons = new System.Collections.Generic.List<Button>();
             for (int i = 0; i < names.Length; i++)
             {
+                if (isMobile && names[i].IndexOf("PC", StringComparison.OrdinalIgnoreCase) >= 0)
+                    continue;
+
                 int qualityIndex = i;
                 Button btn = new Button();
                 btn.text = names[i].ToUpper();
@@ -684,56 +753,103 @@ public class PauseMenuController : MonoBehaviour
         return setting;
     }
 
+    VisualElement BuildVSyncSelector()
+    {
+        VisualElement setting = new VisualElement();
+        setting.AddToClassList("pause-setting");
+
+        VisualElement row = new VisualElement();
+        row.AddToClassList("pause-setting-row");
+        setting.Add(row);
+
+        row.Add(MakeLabel("VSYNC", "pause-setting-label"));
+
+        VisualElement selectorBar = new VisualElement();
+        selectorBar.AddToClassList("pause-segmented-bar");
+
+        string[] options = { "OFF", "ON" };
+        bool currentVSync = GameSettings.VSyncEnabled;
+        int selectedIndex = currentVSync ? 1 : 0;
+
+        var buttons = new System.Collections.Generic.List<Button>();
+        for (int i = 0; i < options.Length; i++)
+        {
+            bool enableVSync = (i == 1);
+            Button btn = new Button();
+            btn.text = options[i];
+            btn.AddToClassList("pause-segmented-pill");
+            if (font != null) btn.style.unityFont = font;
+            if (i == selectedIndex) btn.AddToClassList("is-pause-pill-active");
+
+            btn.clicked += () =>
+            {
+                foreach (var b in buttons) b.RemoveFromClassList("is-pause-pill-active");
+                btn.AddToClassList("is-pause-pill-active");
+                GameSettings.SetVSync(enableVSync);
+            };
+
+            buttons.Add(btn);
+            selectorBar.Add(btn);
+        }
+
+        setting.Add(selectorBar);
+        return setting;
+    }
+
     VisualElement BuildControlsCard(VisualElement mainCard)
     {
-        VisualElement controlsCard = new VisualElement();
-        controlsCard.AddToClassList("pause-card");
-        controlsCard.AddToClassList("is-hidden");
+        VisualElement cCard = new VisualElement();
+        cCard.AddToClassList("pause-card");
+        cCard.AddToClassList("is-hidden");
 
-        controlsCard.Add(MakeLabel("CONTROLS", "pause-heading"));
+        cCard.Add(MakeLabel("CONTROLS", "pause-heading"));
         bool isMobile = PlatformUtils.IsMobile;
-        controlsCard.Add(MakeLabel(isMobile ? "MOBILE TOUCH CONTROLS" : "KEYBOARD & MOUSE", "pause-subheading"));
-        controlsCard.Add(MakeDivider());
+        cCard.Add(MakeLabel(isMobile ? "MOBILE TOUCH CONTROLS" : "KEYBOARD & MOUSE", "pause-subheading"));
+        cCard.Add(MakeDivider());
+
+        if (showSensitivitySlider)
+        {
+            cCard.Add(BuildSettingRow("LOOK SENSITIVITY", GameSettings.Sensitivity, out _, out _,
+                v => GameSettings.SetSensitivity(v),
+                minValue: 10f, maxValue: 200f, isSensitivity: true));
+            cCard.Add(MakeDivider());
+        }
 
         if (isMobile)
         {
-            controlsCard.Add(MakeControlRow("LEFT JOYSTICK", "MOVE AROUND"));
-            controlsCard.Add(MakeControlRow("RIGHT SCREEN", "SWIPE TO LOOK"));
-            controlsCard.Add(MakeControlRow("FLASHLIGHT ICON", "TOGGLE FLASHLIGHT"));
-            controlsCard.Add(MakeControlRow("SPRINT ICON", "HOLD TO SPRINT"));
-            controlsCard.Add(MakeControlRow("TAP PROMPT / CHALK", "TAKE WATER / DRAW CHALK"));
-            controlsCard.Add(MakeControlRow("CHALK BUTTON", "DRAW OR CYCLE MARK (X, ->, V)"));
-            controlsCard.Add(MakeControlRow("TOP RIGHT GEAR", "PAUSE & SETTINGS"));
+            cCard.Add(MakeControlRow("LEFT JOYSTICK", "MOVE AROUND"));
+            cCard.Add(MakeControlRow("RIGHT SCREEN", "SWIPE TO LOOK"));
+            cCard.Add(MakeControlRow("FLASHLIGHT ICON", "TOGGLE FLASHLIGHT"));
+            cCard.Add(MakeControlRow("SPRINT ICON", "HOLD TO SPRINT"));
+            cCard.Add(MakeControlRow("TAP PROMPT", "TAKE ALMOND WATER / ENTER VENT"));
+            cCard.Add(MakeControlRow("CHALK BUTTON [X]", "DRAW OR CYCLE MARK (X, ->, V)"));
+            cCard.Add(MakeControlRow("TOP RIGHT GEAR", "PAUSE & SETTINGS"));
         }
         else
         {
-            controlsCard.Add(MakeControlRow("W A S D", "MOVE"));
-            controlsCard.Add(MakeControlRow("MOUSE", "LOOK AROUND"));
-            controlsCard.Add(MakeControlRow("E", "TAKE ALMOND WATER / INTERACT"));
-            controlsCard.Add(MakeControlRow("Q", "DRINK ALMOND WATER (RESTORES SANITY)"));
-            controlsCard.Add(MakeControlRow("C", "DRAW CHALK MARK ON WALL"));
-            controlsCard.Add(MakeControlRow("V", "CYCLE CHALK SYMBOL (X, ->, V)"));
-            controlsCard.Add(MakeControlRow("F", "FLASHLIGHT"));
-            controlsCard.Add(MakeControlRow("SHIFT", "SPRINT"));
-            controlsCard.Add(MakeControlRow("SPACE", "JUMP"));
-            controlsCard.Add(MakeControlRow("ESC", "PAUSE / SETTINGS"));
+            cCard.Add(MakeControlRow("W A S D", "MOVE"));
+            cCard.Add(MakeControlRow("MOUSE", "LOOK AROUND"));
+            cCard.Add(MakeControlRow("E", "TAKE ALMOND WATER / INTERACT / VENT"));
+            cCard.Add(MakeControlRow("Q", "DRINK ALMOND WATER (RESTORES SANITY)"));
+            cCard.Add(MakeControlRow("X", "DRAW CHALK MARK ON WALL"));
+            cCard.Add(MakeControlRow("V", "CYCLE CHALK SYMBOL (X, ->, V)"));
+            cCard.Add(MakeControlRow("F", "FLASHLIGHT"));
+            cCard.Add(MakeControlRow("SHIFT", "SPRINT"));
+            cCard.Add(MakeControlRow("SPACE", "JUMP"));
+            cCard.Add(MakeControlRow("ESC", "PAUSE / SETTINGS"));
         }
 
-        controlsCard.Add(MakeDivider());
-        Button backBtn = MakeButton("BACK", () =>
-        {
-            controlsCard.AddToClassList("is-hidden");
-            mainCard.RemoveFromClassList("is-hidden");
-        });
-        controlsCard.Add(backBtn);
+        cCard.Add(MakeDivider());
+        cCard.Add(MakeButton("BACK", () => ShowOnlyCard(mainCard)));
 
-        return controlsCard;
+        return cCard;
     }
 
     VisualElement MakeControlRow(string key, string desc)
     {
         VisualElement row = new VisualElement();
         row.AddToClassList("pause-control-row");
+        row.style.flexShrink = 0;
 
         Label keyLabel = MakeLabel(key, "pause-control-key");
         Label descLabel = MakeLabel(desc, "pause-control-desc");
@@ -750,65 +866,90 @@ public class PauseMenuController : MonoBehaviour
         gCard.AddToClassList("is-hidden");
 
         gCard.Add(MakeLabel("SURVIVAL MANUAL", "pause-heading"));
-        gCard.Add(MakeLabel("LEVEL 0 // ARCHIVAL RECONNAISSANCE PROTOCOLS", "pause-subheading"));
+        gCard.Add(MakeLabel("LEVEL 0 // VISUAL FIELD PROTOCOLS", "pause-subheading"));
 
         // Tab row
         VisualElement tabs = new VisualElement();
         tabs.AddToClassList("guide-tabs");
         gCard.Add(tabs);
 
-        Button tabObjective = new Button { text = "OBJECTIVE" };
-        tabObjective.AddToClassList("guide-tab-btn");
-        tabObjective.AddToClassList("guide-tab-btn--active");
-        ApplyFont(tabObjective);
-        tabs.Add(tabObjective);
+        Button tabEntities = new Button { text = "ENTITIES & EVASION" };
+        tabEntities.AddToClassList("guide-tab-btn");
+        tabEntities.AddToClassList("guide-tab-btn--active");
+        ApplyFont(tabEntities);
+        tabs.Add(tabEntities);
+
+        Button tabSurvival = new Button { text = "VENTS, CHALK & SURVIVAL" };
+        tabSurvival.AddToClassList("guide-tab-btn");
+        ApplyFont(tabSurvival);
+        tabs.Add(tabSurvival);
 
         Button tabControls = new Button { text = "CONTROLS" };
         tabControls.AddToClassList("guide-tab-btn");
         ApplyFont(tabControls);
         tabs.Add(tabControls);
 
-        Button tabSurvival = new Button { text = "SURVIVAL RULES" };
-        tabSurvival.AddToClassList("guide-tab-btn");
-        ApplyFont(tabSurvival);
-        tabs.Add(tabSurvival);
-
         // Scroll container
         ScrollView scroll = new ScrollView(ScrollViewMode.Vertical);
         scroll.AddToClassList("guide-scroll");
+        scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
         gCard.Add(scroll);
 
-        // --- SECTION 1: OBJECTIVE ---
-        VisualElement secObjective = new VisualElement();
-        secObjective.AddToClassList("guide-section");
-        scroll.Add(secObjective);
+        // --- SECTION 1: ENTITIES & EVASION ---
+        VisualElement secEntities = new VisualElement();
+        secEntities.AddToClassList("guide-section");
+        secEntities.style.flexShrink = 0;
+        scroll.Add(secEntities);
 
-        secObjective.Add(MakeGuideBox(
-            "PRIMARY MISSION: ESCAPE LEVEL 0",
-            "You have no-clipped into Level 0 ('The Lobby'). Your objective is to navigate the yellow labyrinth, locate the glowing anomalous Exit Threshold, and cross it to escape. Avoid entity contact at all costs.",
-            false));
+        secEntities.Add(MakeVisualGuideCard(
+            SurvivalManualArtBuilder.GetEntityEscapeImage(),
+            "HOW TO ESCAPE BACTERIA & HOUND",
+            "Keep your flashlight OFF ([F]) while traveling—light doubles detection range from 12m to 24m! To break a chase, take two sharp 90° turns around consecutive corners, break line of sight, and stop sprinting so it searches your last seen spot.",
+            isDanger: true));
 
-        secObjective.Add(MakeGuideBox(
-            "AUDIO BEACON: LISTEN FOR THE ELECTRICAL HUM",
-            "The exit threshold emits a continuous 3D electrical humming sound. When you are within 18 meters, you will hear this hum. The louder it gets, the closer you are to the exit door!",
-            false));
+        secEntities.Add(MakeVisualGuideCard(
+            SurvivalManualArtBuilder.GetSmilyFaceCardImage(),
+            "THE SMILY FACE ANOMALY & PHANTOMS",
+            "When sanity drops below 65%, fake hallucination entities wander the halls—they dissolve into smoke when you approach them. Beware: drawing chalk on walls has a rare chance to summon the Smily Face apparition (-20% Sanity)!",
+            isDanger: true));
 
-        secObjective.Add(MakeGuideBox(
-            "CORRIDOR NAVIGATION & LOOPS",
-            "The map is composed of interconnected rooms, loops, and dead-ends. Keep track of your turns. If an entity spots you, avoid cornering yourself into dead-end branches.",
-            false));
+        // --- SECTION 2: VENTS, CHALK & SURVIVAL ---
+        VisualElement secSurvival = new VisualElement();
+        secSurvival.AddToClassList("guide-section");
+        secSurvival.AddToClassList("is-hidden");
+        secSurvival.style.flexShrink = 0;
+        scroll.Add(secSurvival);
 
-        // --- SECTION 2: CONTROLS ---
+        secSurvival.Add(MakeVisualGuideCard(
+            SurvivalManualArtBuilder.GetVentHidingImage(),
+            "HOW TO USE WALL VENTS & LOCKERS",
+            "Approach any lower wall vent grille or room locker and press [E] (or tap the prompt) to crawl inside. Entities cannot see or catch you inside vents, and your stamina & sanity slowly recover. Never enter if the entity is right behind you (TOO CLOSE).",
+            isDanger: false));
+
+        secSurvival.Add(MakeVisualGuideCard(
+            SurvivalManualArtBuilder.GetChalkMarksImage(),
+            "HOW TO USE WALL CHALK MARKS",
+            "Stand near any wall and press [X] (or tap the right-side Chalk button) to draw a symbol: [X] marks Dead Ends / Danger, [->] points toward the Exit, and [V] marks Cleared Rooms. Press [V] to cycle symbols.",
+            isDanger: false));
+
+        secSurvival.Add(MakeVisualGuideCard(
+            SurvivalManualArtBuilder.GetSanityAndWaterImage(),
+            "ALMOND WATER & FLOODED ZONES",
+            "Grab Almond Water bottles ([E]) and drink them ([Q]) whenever Sanity drops below 50%. Avoid running in flooded water rooms—water splashes alert Bacteria from across the map and draw him straight to your position!",
+            isDanger: true));
+
+        // --- SECTION 3: CONTROLS ---
         VisualElement secControls = new VisualElement();
         secControls.AddToClassList("guide-section");
         secControls.AddToClassList("is-hidden");
+        secControls.style.flexShrink = 0;
         scroll.Add(secControls);
 
         bool isMobile = PlatformUtils.IsMobile;
 
         secControls.Add(MakeGuideBox(
             isMobile ? "MOBILE TOUCH CONTROLS" : "KEYBOARD & MOUSE CONTROLS",
-            isMobile 
+            isMobile
                 ? "Controls are calibrated for touchscreens with full device notch / safe-area support."
                 : "Standard first-person PC controls with mouse aiming.",
             false));
@@ -819,19 +960,18 @@ public class PauseMenuController : MonoBehaviour
             secControls.Add(MakeControlRow("RIGHT SCREEN", "SWIPE ANYWHERE TO AIM CAMERA"));
             secControls.Add(MakeControlRow("TORCH ICON", "TOGGLE FLASHLIGHT ON / OFF"));
             secControls.Add(MakeControlRow("SPRINT ICON", "HOLD TO RUN (WARNING: LOUD NOISE!)"));
-            secControls.Add(MakeControlRow("TAP PROMPT", "TAKE ALMOND WATER / INTERACT"));
+            secControls.Add(MakeControlRow("TAP PROMPT", "TAKE ALMOND WATER / ENTER VENT"));
             secControls.Add(MakeControlRow("ALMOND BUTTON", "DRINK ALMOND WATER (RESTORES SANITY)"));
-            secControls.Add(MakeControlRow("CHALK BUTTON", "DRAW CHALK MARK / CYCLE MARK"));
-            secControls.Add(MakeControlRow("GEAR ICON [⚙]", "PAUSE, SENSITIVITY, SOUND & VIDEO"));
-            secControls.Add(MakeControlRow("HELP ICON [?]", "REOPEN THIS SURVIVAL MANUAL"));
+            secControls.Add(MakeControlRow("CHALK BUTTON [X]", "DRAW CHALK MARK / CYCLE MARK"));
+            secControls.Add(MakeControlRow("GEAR ICON", "PAUSE, SENSITIVITY, SOUND & VIDEO"));
         }
         else
         {
             secControls.Add(MakeControlRow("W A S D", "MOVE AROUND CORRIDORS"));
             secControls.Add(MakeControlRow("MOUSE", "AIM & LOOK AROUND"));
-            secControls.Add(MakeControlRow("E", "TAKE ALMOND WATER / INTERACT"));
+            secControls.Add(MakeControlRow("E", "TAKE ALMOND WATER / ENTER VENT / DOOR"));
             secControls.Add(MakeControlRow("Q", "DRINK ALMOND WATER (RESTORES SANITY)"));
-            secControls.Add(MakeControlRow("C", "DRAW CHALK MARK ON WALL"));
+            secControls.Add(MakeControlRow("X", "DRAW CHALK MARK ON WALL"));
             secControls.Add(MakeControlRow("V", "CYCLE CHALK SYMBOL (X, ->, V)"));
             secControls.Add(MakeControlRow("F", "TOGGLE FLASHLIGHT"));
             secControls.Add(MakeControlRow("SHIFT (HOLD)", "SPRINT (WARNING: LOUD NOISE!)"));
@@ -839,69 +979,38 @@ public class PauseMenuController : MonoBehaviour
             secControls.Add(MakeControlRow("ESC", "PAUSE MENU"));
         }
 
-        // --- SECTION 3: SURVIVAL RULES ---
-        VisualElement secSurvival = new VisualElement();
-        secSurvival.AddToClassList("guide-section");
-        secSurvival.AddToClassList("is-hidden");
-        scroll.Add(secSurvival);
-
-        secSurvival.Add(MakeGuideBox(
-            "RULE 1: FLASHLIGHT ATTRACTS THE ENTITY",
-            "CRITICAL: Turning your flashlight ON doubles the entity's detection range from 12m to 24m and widens its field-of-view to 150°! Entities spot light beams across long corridors. Keep your light OFF when traveling—flick it on only briefly to inspect room entrances.",
-            true));
-
-        secSurvival.Add(MakeGuideBox(
-            "RULE 2: SPRINTING RADIATES NOISE THROUGH WALLS",
-            "CRITICAL: Sprinting sends heavy carpet vibrations in a 15-meter radius through walls. Entities immediately stalk toward footstep noise. Walk quietly (3.5m noise radius) whenever possible. Only sprint to break away during active chases!",
-            true));
-
-        secSurvival.Add(MakeGuideBox(
-            "RULE 3: CORRIDOR EVASION & FLANKING",
-            "The entity anticipates player movement in loops. When running away, take two sharp turns around consecutive corners, then STOP sprinting. The monster will stop and search your last seen position instead of cutting you off ahead.",
-            false));
-
-        secSurvival.Add(MakeGuideBox(
-            "RULE 4: FLOODED / WET CARPET ZONES",
-            "CRITICAL: Murky stagnant water pools cover certain sectors. Footsteps in water produce loud wet splashes that radiate noise up to 26 meters away, instantly drawing entities from adjacent wings. Tread cautiously through flooded rooms!",
-            true));
-
-        secSurvival.Add(MakeGuideBox(
-            "RULE 5: NAVIGATIONAL CHALK MARKINGS",
-            "Draw chalk markings on walls ([C] or mobile Chalk button) to mark dead ends with 'X', path ways with arrows, or cleared sectors with checkmarks ([V] to cycle). Essential for surviving the labyrinth.",
-            false));
-
         // Tab click events
-        tabObjective.clicked += () =>
+        tabEntities.clicked += () =>
         {
-            tabObjective.AddToClassList("guide-tab-btn--active");
+            tabEntities.AddToClassList("guide-tab-btn--active");
+            tabSurvival.RemoveFromClassList("guide-tab-btn--active");
             tabControls.RemoveFromClassList("guide-tab-btn--active");
-            tabSurvival.RemoveFromClassList("guide-tab-btn--active");
 
-            secObjective.RemoveFromClassList("is-hidden");
+            secEntities.RemoveFromClassList("is-hidden");
+            secSurvival.AddToClassList("is-hidden");
             secControls.AddToClassList("is-hidden");
-            secSurvival.AddToClassList("is-hidden");
-        };
-
-        tabControls.clicked += () =>
-        {
-            tabObjective.RemoveFromClassList("guide-tab-btn--active");
-            tabControls.AddToClassList("guide-tab-btn--active");
-            tabSurvival.RemoveFromClassList("guide-tab-btn--active");
-
-            secObjective.AddToClassList("is-hidden");
-            secControls.RemoveFromClassList("is-hidden");
-            secSurvival.AddToClassList("is-hidden");
         };
 
         tabSurvival.clicked += () =>
         {
-            tabObjective.RemoveFromClassList("guide-tab-btn--active");
-            tabControls.RemoveFromClassList("guide-tab-btn--active");
+            tabEntities.RemoveFromClassList("guide-tab-btn--active");
             tabSurvival.AddToClassList("guide-tab-btn--active");
+            tabControls.RemoveFromClassList("guide-tab-btn--active");
 
-            secObjective.AddToClassList("is-hidden");
-            secControls.AddToClassList("is-hidden");
+            secEntities.AddToClassList("is-hidden");
             secSurvival.RemoveFromClassList("is-hidden");
+            secControls.AddToClassList("is-hidden");
+        };
+
+        tabControls.clicked += () =>
+        {
+            tabEntities.RemoveFromClassList("guide-tab-btn--active");
+            tabSurvival.RemoveFromClassList("guide-tab-btn--active");
+            tabControls.AddToClassList("guide-tab-btn--active");
+
+            secEntities.AddToClassList("is-hidden");
+            secSurvival.AddToClassList("is-hidden");
+            secControls.RemoveFromClassList("is-hidden");
         };
 
         // Footer
@@ -915,18 +1024,42 @@ public class PauseMenuController : MonoBehaviour
             Resume();
             SurvivalDialogueHUD.Instance?.ReplaySurvivalIntro();
         });
-        replaySubtitlesBtn.style.marginTop = 0;
-        replaySubtitlesBtn.style.height = 42;
-        replaySubtitlesBtn.style.minWidth = 180;
+        replaySubtitlesBtn.AddToClassList("guide-footer-btn");
         footer.Add(replaySubtitlesBtn);
 
         guideCloseButton = MakeButton("RETURN TO PAUSE", CloseGuide);
-        guideCloseButton.style.marginTop = 0;
-        guideCloseButton.style.height = 42;
-        guideCloseButton.style.minWidth = 180;
+        guideCloseButton.AddToClassList("guide-footer-btn");
         footer.Add(guideCloseButton);
 
         return gCard;
+    }
+
+    VisualElement MakeVisualGuideCard(Texture2D imageTex, string title, string desc, bool isDanger)
+    {
+        VisualElement box = new VisualElement();
+        box.AddToClassList("guide-visual-card");
+        if (isDanger) box.AddToClassList("guide-visual-card--danger");
+        box.style.flexShrink = 0;
+
+        VisualElement img = new VisualElement();
+        img.AddToClassList("guide-visual-img");
+        img.pickingMode = PickingMode.Ignore;
+        if (imageTex != null)
+            img.style.backgroundImage = new StyleBackground(imageTex);
+        box.Add(img);
+
+        VisualElement body = new VisualElement();
+        body.AddToClassList("guide-visual-body");
+        box.Add(body);
+
+        Label titleLabel = MakeLabel(title, "guide-box-title");
+        if (isDanger) titleLabel.AddToClassList("guide-box-title--danger");
+        body.Add(titleLabel);
+
+        Label descLabel = MakeLabel(desc, "guide-box-desc");
+        body.Add(descLabel);
+
+        return box;
     }
 
     VisualElement MakeGuideBox(string title, string desc, bool isDanger)
@@ -934,6 +1067,7 @@ public class PauseMenuController : MonoBehaviour
         VisualElement box = new VisualElement();
         box.AddToClassList("guide-box");
         if (isDanger) box.AddToClassList("guide-box--danger");
+        box.style.flexShrink = 0;
 
         Label titleLabel = MakeLabel(title, "guide-box-title");
         if (isDanger) titleLabel.AddToClassList("guide-box-title--danger");

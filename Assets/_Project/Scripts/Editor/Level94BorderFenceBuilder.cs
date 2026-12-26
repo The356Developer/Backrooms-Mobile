@@ -3,48 +3,36 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.SceneManagement;
 
 /// <summary>
-/// Adds perimeter border fences along the outer boundaries of LEVEL 94:
-/// - Uses Fences.glb at exact localScale = (0.01, 0.01, 0.01).
-/// - Conforms vertically to the terrain surface at each post.
-/// - Leaves an opening where the road enters/exits the map boundary.
-/// - Adds BoxColliders so the fences act as physical perimeter barriers.
+/// Builds a complete perimeter fence enclosing the village in LEVEL 94:
+/// - Connects South (front boundary), West (left hillside), North (back ridge behind houses & water tower), and East (right flank).
+/// - Conforms smoothly to ground topography using Raycast sampling.
+/// - Calculates pitch and yaw rotations along slopes to prevent gaps or floating posts.
+/// - Adds continuous 40-meter tall invisible perimeter boundary walls and solid 5m fence colliders
+///   guaranteeing the player cannot jump over, crawl under, or pass through the village perimeter.
+/// - Organizes all perimeter fences neatly under 'LEVEL 94 Border Fences' with sub-groups.
 /// </summary>
 public static class Level94BorderFenceBuilder
 {
     private const string FenceGlbPath = "Assets/_Project/Art/Level94/Fences.glb";
-    private const float TargetScale = 0.01f;
+    public const float FenceScale = 0.0125f;
+    public const float SegmentLength = 2.495f;
+    public const float PivotBottomOffset = 0.90f; // Pivot height above ground so posts sit slightly embedded
 
-    [MenuItem("Tools/Backrooms/Scene Setup/Level 94/3. Build Perimeter Border Fences (Scale 0.01)", priority = 3)]
+    public const float MinX = -83.01f;
+    public const float MaxX = 74.20f;
+    public const float MinZ = -78.16f;
+    public const float MaxZ = 105.0f;
+
+    [MenuItem("Tools/Backrooms/Scene Setup/Level 94/3. Build Perimeter Border Fences Around Village", priority = 3)]
     public static void BuildBorderFences()
     {
         Scene currentScene = SceneManager.GetActiveScene();
 
-        // 1. Locate terrain
-        GameObject terrain = GameObject.Find("LEVEL 94");
-        if (terrain == null)
-        {
-            EditorUtility.DisplayDialog("Map Not Found", "Could not find 'LEVEL 94' in the current scene Hierarchy.", "OK");
-            return;
-        }
-
-        // Ensure terrain has MeshColliders for raycasting
-        MeshFilter[] terrainMeshes = terrain.GetComponentsInChildren<MeshFilter>(true);
-        foreach (var mf in terrainMeshes)
-        {
-            if (mf.sharedMesh == null) continue;
-            MeshCollider mc = mf.GetComponent<MeshCollider>();
-            if (mc == null)
-            {
-                mc = mf.gameObject.AddComponent<MeshCollider>();
-                mc.sharedMesh = mf.sharedMesh;
-                mc.convex = false;
-            }
-        }
-
-        // 2. Load Fence Model
+        // 1. Load fence model
         GameObject fencePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(FenceGlbPath);
         if (fencePrefab == null)
         {
@@ -52,133 +40,194 @@ public static class Level94BorderFenceBuilder
             return;
         }
 
-        // 3. Clear previous border fences container if existing
+        // 2. Clean up any duplicated fences under House_Exit_Target (from earlier manual placement)
+        GameObject exitHouse = GameObject.Find("House_Exit_Target");
+        if (exitHouse != null)
+        {
+            List<GameObject> toDestroy = new List<GameObject>();
+            foreach (Transform child in exitHouse.transform)
+            {
+                if (child.name.StartsWith("Fence_10_L ("))
+                {
+                    toDestroy.Add(child.gameObject);
+                }
+            }
+            foreach (var go in toDestroy)
+            {
+                Undo.DestroyObjectImmediate(go);
+            }
+            if (toDestroy.Count > 0)
+            {
+                Debug.Log($"[Border Fences] Cleaned up {toDestroy.Count} legacy duplicate fences under House_Exit_Target.");
+            }
+        }
+
+        // 3. Remove old / inactive LEVEL 94 Border Fences container
         GameObject existingContainer = GameObject.Find("LEVEL 94 Border Fences");
+        if (existingContainer == null)
+        {
+            foreach (var r in currentScene.GetRootGameObjects())
+            {
+                if (r.name == "LEVEL 94 Border Fences")
+                {
+                    existingContainer = r;
+                    break;
+                }
+            }
+        }
         if (existingContainer != null)
         {
             Undo.DestroyObjectImmediate(existingContainer);
         }
 
+        // 4. Create fresh, active container
         GameObject borderContainer = new GameObject("LEVEL 94 Border Fences");
-        Undo.RegisterCreatedObjectUndo(borderContainer, "Build Perimeter Border Fences");
+        Undo.RegisterCreatedObjectUndo(borderContainer, "Build Perimeter Border Fences Around Village");
 
-        // 4. Measure terrain bounds
-        Bounds terrainBounds = new Bounds(terrain.transform.position, Vector3.zero);
-        Renderer[] rends = terrain.GetComponentsInChildren<Renderer>();
-        foreach (var r in rends)
+        GameObject southGroup = new GameObject("South_Fences (Front)");
+        southGroup.transform.SetParent(borderContainer.transform, false);
+
+        GameObject westGroup = new GameObject("West_Fences (Left Hill)");
+        westGroup.transform.SetParent(borderContainer.transform, false);
+
+        GameObject northGroup = new GameObject("North_Fences (Back Ridge)");
+        northGroup.transform.SetParent(borderContainer.transform, false);
+
+        GameObject eastGroup = new GameObject("East_Fences (Right Flank)");
+        eastGroup.transform.SetParent(borderContainer.transform, false);
+
+        int totalFences = 0;
+
+        // Ground height helper via Physics Raycast
+        float GetGroundHeight(float x, float z)
         {
-            if (terrainBounds.size == Vector3.zero) terrainBounds = r.bounds;
-            else terrainBounds.Encapsulate(r.bounds);
+            if (Physics.Raycast(new Vector3(x, 150f, z), Vector3.down, out RaycastHit hit, 300f))
+            {
+                return hit.point.y;
+            }
+            return 0f;
         }
 
-        // Inset boundary slightly from the sheer edge
-        const float inset = 3.5f;
-        float minX = terrainBounds.min.x + inset;
-        float maxX = terrainBounds.max.x - inset;
-        float minZ = terrainBounds.min.z + inset;
-        float maxZ = terrainBounds.max.z - inset;
-
-        // 5. Measure test fence instance to get exact segment length and pivot offset
-        GameObject testInstance = (GameObject)PrefabUtility.InstantiatePrefab(fencePrefab);
-        testInstance.transform.localScale = new Vector3(TargetScale, TargetScale, TargetScale);
-        Renderer testRend = testInstance.GetComponentInChildren<Renderer>();
-        Bounds testBounds = testRend != null ? testRend.bounds : new Bounds(Vector3.zero, new Vector3(2f, 1.1f, 0.1f));
-
-        float segLength = Mathf.Max(testBounds.size.x, testBounds.size.z);
-        if (segLength < 0.5f) segLength = 2.0f; // safety fallback
-        float fenceHeight = testBounds.size.y > 0.2f ? testBounds.size.y : 1.1f;
-        float pivotBottomDelta = testBounds.min.y - testInstance.transform.position.y;
-        Object.DestroyImmediate(testInstance);
-
-        Debug.Log($"[Border Fences] Fence segment length: {segLength:F2}m, Height: {fenceHeight:F2}m at scale {TargetScale}");
-
-        int fenceCount = 0;
-
-        // Helper to spawn a segment
-        void PlaceSegment(Vector3 targetCenter, Quaternion targetRot)
+        // Helper to spawn a segment aligned between two ground points
+        void SpawnSegment(Vector3 p0, Vector3 p1, Transform parent, string prefix, int index)
         {
-            // Raycast down to find ground elevation
-            Ray ray = new Ray(new Vector3(targetCenter.x, terrainBounds.max.y + 20f, targetCenter.z), Vector3.down);
-            if (!Physics.Raycast(ray, out RaycastHit hit, 150f)) return;
-
-            // Leave opening where road crosses border
-            if (hit.collider.name.Contains("14") || hit.collider.name.ToLower().Contains("road"))
+            Vector3 tangent = (p1 - p0).normalized;
+            Vector3 normalFlat = new Vector3(-tangent.z, 0f, tangent.x).normalized;
+            Vector3 binormal = Vector3.Cross(normalFlat, tangent).normalized;
+            if (binormal.y < 0)
             {
-                return;
+                normalFlat = -normalFlat;
+                binormal = Vector3.Cross(normalFlat, tangent).normalized;
             }
 
-            // Also check 1m around to leave a clean shoulder opening for the road
-            if (Physics.Raycast(new Ray(new Vector3(targetCenter.x + 1f, terrainBounds.max.y + 20f, targetCenter.z), Vector3.down), out RaycastHit r1))
-            {
-                if (r1.collider.name.Contains("14") || r1.collider.name.ToLower().Contains("road")) return;
-            }
-            if (Physics.Raycast(new Ray(new Vector3(targetCenter.x - 1f, terrainBounds.max.y + 20f, targetCenter.z), Vector3.down), out RaycastHit r2))
-            {
-                if (r2.collider.name.Contains("14") || r2.collider.name.ToLower().Contains("road")) return;
-            }
+            var matrix = new Matrix4x4();
+            matrix.SetColumn(0, new Vector4(tangent.x, tangent.y, tangent.z, 0));
+            matrix.SetColumn(1, new Vector4(binormal.x, binormal.y, binormal.z, 0));
+            matrix.SetColumn(2, new Vector4(normalFlat.x, normalFlat.y, normalFlat.z, 0));
+            matrix.SetColumn(3, new Vector4(0, 0, 0, 1));
+            Quaternion rot = matrix.rotation;
+
+            Vector3 midGround = (p0 + p1) * 0.5f;
+            Vector3 spawnPos = midGround + rot * new Vector3(0f, PivotBottomOffset, 0f);
 
             GameObject fence = (GameObject)PrefabUtility.InstantiatePrefab(fencePrefab);
-            fence.name = $"BorderFence_{fenceCount + 1}";
-            fence.transform.SetParent(borderContainer.transform, false);
+            fence.name = $"{prefix}_{index + 1}";
+            fence.transform.SetParent(parent, false);
+            fence.transform.localScale = Vector3.one * FenceScale;
+            fence.transform.rotation = rot;
+            fence.transform.position = spawnPos;
 
-            // Apply exact requested scale: 0.01
-            fence.transform.localScale = new Vector3(TargetScale, TargetScale, TargetScale);
-            fence.transform.rotation = targetRot;
+            // Add solid 5-meter tall BoxCollider on each individual segment
+            BoxCollider col = fence.GetComponent<BoxCollider>();
+            if (col == null) col = fence.AddComponent<BoxCollider>();
+            col.size = new Vector3(250f, 400f, 30f);
+            col.center = new Vector3(0f, 100f, 0f);
 
-            // Position with bottom resting on ground
-            fence.transform.position = hit.point - Vector3.up * pivotBottomDelta;
-
-            // Add physical boundary collider
-            MeshFilter mf = fence.GetComponentInChildren<MeshFilter>();
-            if (mf != null && mf.sharedMesh != null)
-            {
-                MeshCollider mc = mf.GetComponent<MeshCollider>();
-                if (mc == null) mc = mf.gameObject.AddComponent<MeshCollider>();
-                mc.sharedMesh = mf.sharedMesh;
-            }
-            else
-            {
-                BoxCollider col = fence.GetComponent<BoxCollider>();
-                if (col == null) col = fence.AddComponent<BoxCollider>();
-                col.size = new Vector3(segLength / TargetScale, fenceHeight / TargetScale, 0.25f / TargetScale);
-                col.center = new Vector3(0f, (fenceHeight * 0.5f) / TargetScale, 0f);
-            }
-
-            fenceCount++;
+            totalFences++;
         }
 
-        // Side 1: South Edge (minZ, running along X from minX to maxX)
-        Quaternion rotSouth = Quaternion.identity;
-        for (float x = minX + segLength * 0.5f; x <= maxX; x += segLength)
+        // Side 1: South Edge (Front line, minZ, along X from MinX to MaxX)
+        int southSteps = Mathf.RoundToInt((MaxX - MinX) / SegmentLength);
+        float southStepX = (MaxX - MinX) / southSteps;
+        for (int i = 0; i < southSteps; i++)
         {
-            PlaceSegment(new Vector3(x, 0, minZ), rotSouth);
+            float x0 = MinX + i * southStepX;
+            float x1 = MinX + (i + 1) * southStepX;
+            Vector3 p0 = new Vector3(x0, GetGroundHeight(x0, MinZ), MinZ);
+            Vector3 p1 = new Vector3(x1, GetGroundHeight(x1, MinZ), MinZ);
+            SpawnSegment(p0, p1, southGroup.transform, "Fence_South", i);
         }
 
-        // Side 2: North Edge (maxZ, running along X from minX to maxX)
-        Quaternion rotNorth = Quaternion.Euler(0f, 180f, 0f);
-        for (float x = minX + segLength * 0.5f; x <= maxX; x += segLength)
+        // Side 2: West Edge (Left Hill, minX, along Z from MinZ to MaxZ)
+        int westSteps = Mathf.RoundToInt((MaxZ - MinZ) / SegmentLength);
+        float westStepZ = (MaxZ - MinZ) / westSteps;
+        for (int i = 0; i < westSteps; i++)
         {
-            PlaceSegment(new Vector3(x, 0, maxZ), rotNorth);
+            float z0 = MinZ + i * westStepZ;
+            float z1 = MinZ + (i + 1) * westStepZ;
+            Vector3 p0 = new Vector3(MinX, GetGroundHeight(MinX, z0), z0);
+            Vector3 p1 = new Vector3(MinX, GetGroundHeight(MinX, z1), z1);
+            SpawnSegment(p0, p1, westGroup.transform, "Fence_West", i);
         }
 
-        // Side 3: West Edge (minX, running along Z from minZ to maxZ)
-        Quaternion rotWest = Quaternion.Euler(0f, 90f, 0f);
-        for (float z = minZ + segLength * 0.5f; z <= maxZ; z += segLength)
+        // Side 3: North Edge (Back Ridge, maxZ, along X from MinX to MaxX)
+        int northSteps = Mathf.RoundToInt((MaxX - MinX) / SegmentLength);
+        float northStepX = (MaxX - MinX) / northSteps;
+        for (int i = 0; i < northSteps; i++)
         {
-            PlaceSegment(new Vector3(minX, 0, z), rotWest);
+            float x0 = MinX + i * northStepX;
+            float x1 = MinX + (i + 1) * northStepX;
+            Vector3 p0 = new Vector3(x0, GetGroundHeight(x0, MaxZ), MaxZ);
+            Vector3 p1 = new Vector3(x1, GetGroundHeight(x1, MaxZ), MaxZ);
+            SpawnSegment(p0, p1, northGroup.transform, "Fence_North", i);
         }
 
-        // Side 4: East Edge (maxX, running along Z from minZ to maxZ)
-        Quaternion rotEast = Quaternion.Euler(0f, -90f, 0f);
-        for (float z = minZ + segLength * 0.5f; z <= maxZ; z += segLength)
+        // Side 4: East Edge (Right Flank, maxX, along Z from MaxZ down to MinZ)
+        int eastSteps = Mathf.RoundToInt((MaxZ - MinZ) / SegmentLength);
+        float eastStepZ = (MaxZ - MinZ) / eastSteps;
+        for (int i = 0; i < eastSteps; i++)
         {
-            PlaceSegment(new Vector3(maxX, 0, z), rotEast);
+            float z0 = MaxZ - i * eastStepZ;
+            float z1 = MaxZ - (i + 1) * eastStepZ;
+            Vector3 p0 = new Vector3(MaxX, GetGroundHeight(MaxX, z0), z0);
+            Vector3 p1 = new Vector3(MaxX, GetGroundHeight(MaxX, z1), z1);
+            SpawnSegment(p0, p1, eastGroup.transform, "Fence_East", i);
         }
+
+        // 5. Continuous 40m Tall Invisible Barrier Walls to completely prevent player passing or jumping
+        GameObject boundsParent = new GameObject("Boundary_Colliders");
+        boundsParent.transform.SetParent(borderContainer.transform, false);
+
+        float wallThickness = 1.5f;
+        float wallHeight = 40.0f;
+        float lengthX = (MaxX - MinX) + wallThickness * 2f;
+        float lengthZ = (MaxZ - MinZ) + wallThickness * 2f;
+
+        void CreateBoundaryWall(string wallName, Vector3 center, Vector3 size)
+        {
+            GameObject wall = new GameObject($"Boundary_Wall_{wallName}");
+            wall.transform.SetParent(boundsParent.transform, false);
+            wall.transform.position = center;
+            BoxCollider box = wall.AddComponent<BoxCollider>();
+            box.size = size;
+
+            NavMeshObstacle obstacle = wall.AddComponent<NavMeshObstacle>();
+            obstacle.shape = NavMeshObstacleShape.Box;
+            obstacle.center = box.center;
+            obstacle.size = size;
+            obstacle.carving = true;
+            obstacle.carveOnlyStationary = true;
+        }
+
+        CreateBoundaryWall("South", new Vector3((MinX + MaxX) * 0.5f, 18.0f, MinZ), new Vector3(lengthX, wallHeight, wallThickness));
+        CreateBoundaryWall("North", new Vector3((MinX + MaxX) * 0.5f, 22.0f, MaxZ), new Vector3(lengthX, wallHeight, wallThickness));
+        CreateBoundaryWall("West", new Vector3(MinX, 20.0f, (MinZ + MaxZ) * 0.5f), new Vector3(wallThickness, wallHeight, lengthZ));
+        CreateBoundaryWall("East", new Vector3(MaxX, 20.0f, (MinZ + MaxZ) * 0.5f), new Vector3(wallThickness, wallHeight, lengthZ));
 
         EditorSceneManager.MarkSceneDirty(currentScene);
         EditorSceneManager.SaveScene(currentScene);
 
-        Debug.Log($"<color=#00FF88><b>[Border Fences]</b></color> Successfully generated {fenceCount} perimeter border fences at exact scale {TargetScale} enclosing '{terrain.name}'!");
+        Debug.Log($"<color=#00FF88><b>[Border Fences]</b></color> Successfully created {totalFences} fences and 4 impassable boundary barrier walls enclosing LEVEL 94 village!");
     }
 }
 #endif

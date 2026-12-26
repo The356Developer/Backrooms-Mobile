@@ -16,14 +16,14 @@ public class BackroomsAtmosphere : MonoBehaviour
     [Header("Haze")]
     [Tooltip("Warm murky distance fog. Gives the authentic Inside the Backrooms liminal depth without prematurely obscuring hallways.")]
     [SerializeField] bool enableFog = true;
-    [SerializeField] Color fogColor = new Color(0.022f, 0.019f, 0.012f);
-    [SerializeField] float fogStartDistance = 7f;
-    [SerializeField] float fogEndDistance = 28f;
+    [SerializeField] Color fogColor = new Color(0.075f, 0.068f, 0.045f);
+    [SerializeField] float fogStartDistance = 10f;
+    [SerializeField] float fogEndDistance = 36f;
 
     [Header("Ambient")]
     [Tooltip("Dim warm base so the overhead fluorescent fixtures do the authentic volumetric lighting.")]
     [SerializeField] bool overrideAmbient = true;
-    [SerializeField] Color ambientColor = new Color(0.025f, 0.022f, 0.015f);
+    [SerializeField] Color ambientColor = new Color(0.11f, 0.10f, 0.072f);
 
     [Header("Camera")]
     [Tooltip("URP post-processing is off on the level camera. Turning it on is what makes the grading / grain / bloom visible.")]
@@ -31,18 +31,25 @@ public class BackroomsAtmosphere : MonoBehaviour
     [SerializeField] bool enableAntiAliasing = true;
 
     [Header("Grade")]
-    [SerializeField] float postExposure = -0.15f;
-    [SerializeField] float contrast = 18f;
+    [SerializeField] float postExposure = 0.25f;
+    [SerializeField] float contrast = 14f;
     [SerializeField] float saturation = -8f;
     [SerializeField] Color colourFilter = new Color(1f, 0.97f, 0.86f);
     [SerializeField] float temperature = 8f;
     [SerializeField] float tint = 4f;
 
+    [Header("Fisheye / Camcorder Lens")]
+    [SerializeField] bool enableFisheye = true;
+    [Range(-0.8f, 0.5f)]
+    [SerializeField] float fisheyeIntensity = -0.30f;
+    [Range(0.8f, 1.25f)]
+    [SerializeField] float fisheyeScale = 1.03f;
+
     [Header("Lens")]
     [SerializeField] float bloomIntensity = 0.65f;
     [SerializeField] float bloomThreshold = 0.88f;
     [SerializeField] Color bloomTint = new Color(1f, 0.95f, 0.80f);
-    [SerializeField] float vignetteIntensity = 0.48f;
+    [SerializeField] float vignetteIntensity = 0.36f;
     [SerializeField] float grainIntensity = 0.22f;
     [SerializeField] float chromaticAberration = 0.04f;
 
@@ -161,8 +168,16 @@ public class BackroomsAtmosphere : MonoBehaviour
 
         Vignette vignette = profile.Add<Vignette>(true);
         vignette.intensity.Override(vignetteIntensity);
-        vignette.smoothness.Override(0.55f);
+        vignette.smoothness.Override(0.58f);
+        vignette.rounded.Override(true);
         vignette.color.Override(new Color(0.04f, 0.04f, 0.03f));
+
+        // Authentic bodycam / VHS camcorder fisheye lens distortion (single-pass URP UberPost).
+        LensDistortion lens = profile.Add<LensDistortion>(true);
+        lens.intensity.Override(enableFisheye ? fisheyeIntensity : 0f);
+        lens.xMultiplier.Override(1f);
+        lens.yMultiplier.Override(1f);
+        lens.scale.Override(fisheyeScale);
 
         // Cheap handheld-camera texture over the whole image.
         FilmGrain grain = profile.Add<FilmGrain>(true);
@@ -204,8 +219,9 @@ public class BackroomsAtmosphere : MonoBehaviour
 
     /// <summary>
     /// Throttles heavy post-processing effects based on the selected graphics tier:
-    /// - Low / Performance: Skips procedural film grain, chromatic aberration, bloom, and FXAA.
-    /// - Balanced: Keeps subtle bloom, skips heavy film grain and chromatic aberration.
+    /// - Keeps Fisheye (LensDistortion), Vignette, and ColorAdjustments active on ALL tiers (single-pass URP UberPost).
+    /// - Low / Performance: Skips multi-pass Bloom, FilmGrain, ChromaticAberration, and FXAA for smooth 30+ FPS.
+    /// - Balanced: Keeps subtle Bloom and ChromaticAberration, skips FilmGrain.
     /// - High / PC: Full authentic atmosphere profile.
     /// </summary>
     void ApplyQualitySettings(int qualityIndex)
@@ -215,6 +231,19 @@ public class BackroomsAtmosphere : MonoBehaviour
 
         bool isLow = qualityIndex == 0;
         bool isMedium = qualityIndex == 1;
+
+        if (prof.TryGet(out Vignette vig))
+        {
+            vig.intensity.Override(vignetteIntensity);
+            vig.smoothness.Override(0.58f);
+            vig.rounded.Override(true);
+        }
+
+        if (prof.TryGet(out LensDistortion lens))
+        {
+            lens.intensity.Override(enableFisheye ? fisheyeIntensity : 0f);
+            lens.scale.Override(fisheyeScale);
+        }
 
         if (prof.TryGet(out Bloom bloom))
         {
@@ -232,6 +261,7 @@ public class BackroomsAtmosphere : MonoBehaviour
         if (prof.TryGet(out ChromaticAberration aberration))
         {
             if (isLow) aberration.intensity.Override(0f);
+            else if (isMedium) aberration.intensity.Override(chromaticAberration * 0.5f);
             else aberration.intensity.Override(chromaticAberration);
         }
 

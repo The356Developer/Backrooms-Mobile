@@ -105,9 +105,13 @@ public class PlayerDrinkController : MonoBehaviour
     /// </summary>
     public bool StartDrinking()
     {
-        if (_isDrinking || PlayerVentController.IsInVent) return false;
+        if (_isDrinking || PlayerVentController.IsInVent || PlayerLockerController.IsInLocker) return false;
 
-        if (_viewModelBottle == null && _cameraTransform != null)
+        if (_cameraTransform == null)
+        {
+            FindCameraAndSetupViewModel();
+        }
+        else if (_viewModelBottle == null)
         {
             CreateViewModelBottle(_cameraTransform);
         }

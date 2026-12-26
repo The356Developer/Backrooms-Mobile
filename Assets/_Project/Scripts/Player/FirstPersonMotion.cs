@@ -180,7 +180,8 @@ namespace StarterAssets
                     // Play landing sound
                     if (enableAudio && _audioSource != null)
                     {
-                        if (FloodedZone.IsPlayerInWater)
+                        bool inWater = FloodedZone.IsPlayerInWater && FloodedZone.IsPositionInWater(transform.position);
+                        if (inWater)
                         {
                             AudioClip[] splashes = FloodedZone.GetOrCreateSplashSFX();
                             if (splashes != null && splashes.Length > 0)
@@ -388,7 +389,8 @@ namespace StarterAssets
             // Play random non-repeating footstep audio
             if (enableAudio && _audioSource != null)
             {
-                AudioClip[] clipsToUse = FloodedZone.IsPlayerInWater
+                bool inWater = FloodedZone.IsPlayerInWater && FloodedZone.IsPositionInWater(transform.position);
+                AudioClip[] clipsToUse = inWater
                     ? FloodedZone.GetOrCreateSplashSFX()
                     : _footstepClips;
 
@@ -405,7 +407,7 @@ namespace StarterAssets
                     if (clip != null)
                     {
                         _audioSource.pitch = Random.Range(0.93f, 1.07f);
-                        float baseVol = FloodedZone.IsPlayerInWater
+                        float baseVol = inWater
                             ? (isSprinting ? 0.85f : 0.55f)
                             : (isSprinting ? sprintVolume : walkVolume);
                         float vol = baseVol * GameSettings.MasterVolume;

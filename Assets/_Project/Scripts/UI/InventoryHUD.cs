@@ -32,6 +32,7 @@ public class InventoryHUD : MonoBehaviour
     private Label sanityTitleLabel;
     private Label sanityPercentLabel;
     private Label pursuitAlertLabel;
+    private Label drinkAlertLabel;
     private VisualElement sanityBarTrack;
     private VisualElement sanityBarFill;
 
@@ -40,13 +41,18 @@ public class InventoryHUD : MonoBehaviour
     private Label mobileDrinkLabel;
     private Label mobileBadgeLabel;
 
-    // Mobile Chalk Action Button (Next to Drink button)
+    // Right-Side Chalk Action Button (Visible on both PC and Mobile)
     private VisualElement mobileChalkButton;
+    private VisualElement chalkIconImage;
+    private Label mobileChalkKeyLabel;
     private Label mobileChalkSymbolLabel;
     private Label mobileChalkBadgeLabel;
 
-    // Chalk Telemetry Label (Inside upper-left Sanity Card)
-    private Label chalkPercentLabel;
+    // Smily Face Jumpscare Flash Overlay
+    private VisualElement smilyOverlay;
+    private VisualElement smilyFaceImage;
+    private float smilyOverlayTimer;
+    private bool lowSanityToastShown;
 
     // PC Inventory Quick-Slot (Upper-Left, below Sanity Card)
     private VisualElement pcInventoryCard;
@@ -54,6 +60,7 @@ public class InventoryHUD : MonoBehaviour
     private Label pcCountLabel;
 
     // Pickup Prompt Card (Centered)
+    private VisualElement promptWrapper;
     private VisualElement pickupCard;
     private Label pickupKeyLabel;
     private Label pickupActionLabel;
@@ -81,6 +88,8 @@ public class InventoryHUD : MonoBehaviour
     private static bool IsMobile => PlatformUtils.IsMobile || (StarterAssets.TouchscreenInput.Instance != null && StarterAssets.TouchscreenInput.Instance.isActiveAndEnabled);
 
     private Rect lastSafeArea;
+    private int appliedScreenWidth;
+    private int appliedScreenHeight;
 
     public static InventoryHUD GetOrCreate()
     {
@@ -182,13 +191,28 @@ public class InventoryHUD : MonoBehaviour
 
         if (sanityCard != null) sanityCard.style.display = paused ? DisplayStyle.None : DisplayStyle.Flex;
         if (mobileDrinkButton != null) mobileDrinkButton.style.display = (paused || !IsMobile || currentBottles <= 0) ? DisplayStyle.None : DisplayStyle.Flex;
-        if (mobileChalkButton != null) mobileChalkButton.style.display = (paused || !IsMobile) ? DisplayStyle.None : DisplayStyle.Flex;
+        if (mobileChalkButton != null)
+        {
+            mobileChalkButton.style.display = paused ? DisplayStyle.None : DisplayStyle.Flex;
+            mobileChalkButton.style.right = IsMobile ? 138 : 36;
+            mobileChalkButton.style.bottom = IsMobile ? 285 : 220;
+            if (mobileChalkKeyLabel != null)
+                mobileChalkKeyLabel.text = IsMobile ? "TAP [X]" : "PRESS [X]";
+
+            bool canDraw = ChalkController.Instance != null && ChalkController.Instance.CanDrawOnWall && currentChalk > 0;
+            Color bCol = canDraw ? new Color(1f, 0.94f, 0.55f, 1f) : colorPhosphor;
+            mobileChalkButton.style.borderLeftColor = bCol;
+            mobileChalkButton.style.borderRightColor = bCol;
+            mobileChalkButton.style.borderTopColor = bCol;
+            mobileChalkButton.style.borderBottomColor = bCol;
+        }
         if (pcInventoryCard != null) pcInventoryCard.style.display = (paused || IsMobile || currentBottles <= 0) ? DisplayStyle.None : DisplayStyle.Flex;
 
         if (paused)
         {
             if (pickupCard != null) pickupCard.style.display = DisplayStyle.None;
             if (toastCard != null) toastCard.style.display = DisplayStyle.None;
+            if (smilyOverlay != null) smilyOverlay.style.display = DisplayStyle.None;
             return;
         }
 
@@ -196,6 +220,26 @@ public class InventoryHUD : MonoBehaviour
         pulseTimer += dt * 3.5f;
 
         UpdateSafeArea();
+
+        // Smily Face jumpscare flash overlay timer
+        if (smilyOverlayTimer > 0f)
+        {
+            smilyOverlayTimer -= dt;
+            if (smilyOverlay != null)
+            {
+                smilyOverlay.style.display = DisplayStyle.Flex;
+                float normFlash = Mathf.Clamp01(smilyOverlayTimer / 0.85f);
+                smilyOverlay.style.opacity = Mathf.Clamp01(normFlash * 1.35f);
+                float jx = UnityEngine.Random.Range(-18f, 18f) * normFlash;
+                float jy = UnityEngine.Random.Range(-14f, 14f) * normFlash;
+                if (smilyFaceImage != null)
+                    smilyFaceImage.style.translate = new StyleTranslate(new Translate(jx, jy, 0));
+            }
+        }
+        else if (smilyOverlay != null && smilyOverlay.style.display != DisplayStyle.None)
+        {
+            smilyOverlay.style.display = DisplayStyle.None;
+        }
 
         // Toast notification timer
         if (toastTimer > 0f)
@@ -216,6 +260,22 @@ public class InventoryHUD : MonoBehaviour
         UpdatePickupPrompt();
     }
 
+    public void TriggerSmilyFaceJumpscare()
+    {
+        smilyOverlayTimer = 0.85f;
+        if (smilyOverlay != null)
+        {
+            smilyOverlay.style.display = DisplayStyle.Flex;
+            smilyOverlay.style.opacity = 1f;
+        }
+
+        toastTimer = 3.2f;
+        if (toastLabel != null)
+        {
+            toastLabel.text = "⚠️ ENTITY ANOMALY DETECTED — SANITY DRAINED (-20%)";
+        }
+    }
+
     private void UpdateSanityDisplay()
     {
         float norm = Mathf.Clamp01(displayedSanity / 100f);
@@ -225,19 +285,14 @@ public class InventoryHUD : MonoBehaviour
         string statusTag;
         bool isPsychosis = false;
 
-        if (norm > 0.75f)
+        if (norm > 0.50f)
         {
             activeColor = colorPhosphor;
-            statusTag = "[LUCID]";
+            statusTag = "";
         }
-        else if (norm > 0.45f)
+        else if (norm > 0.25f)
         {
             activeColor = colorCaution;
-            statusTag = "[PARANOIA]";
-        }
-        else if (norm > 0.22f)
-        {
-            activeColor = Color.Lerp(colorCaution, colorDanger, 0.5f);
             statusTag = "[HALLUCINATING]";
         }
         else
@@ -246,7 +301,46 @@ public class InventoryHUD : MonoBehaviour
             isPsychosis = true;
             float pulse = 0.7f + Mathf.Sin(pulseTimer * 2f) * 0.3f;
             activeColor = new Color(colorDanger.r, colorDanger.g * pulse, colorDanger.b * pulse, 0.98f);
-            statusTag = "[PSYCHOSIS]";
+            statusTag = "[CRITICAL]";
+        }
+
+        // Remind player to grab or drink Almond Water when sanity falls below 50%
+        if (displayedSanity < 50f)
+        {
+            if (drinkAlertLabel != null)
+            {
+                drinkAlertLabel.style.display = DisplayStyle.Flex;
+                if (currentBottles > 0)
+                {
+                    drinkAlertLabel.text = IsMobile
+                        ? "⚠️ SANITY BELOW 50% — TAP [DRINK] ALMOND WATER"
+                        : "⚠️ SANITY BELOW 50% — PRESS [Q] TO DRINK ALMOND WATER";
+                }
+                else
+                {
+                    drinkAlertLabel.text = "⚠️ SANITY BELOW 50% — GRAB & DRINK ALMOND WATER!";
+                }
+            }
+
+            if (!lowSanityToastShown && toastTimer <= 0.1f)
+            {
+                lowSanityToastShown = true;
+                toastTimer = 4.2f;
+                if (toastLabel != null)
+                {
+                    toastLabel.text = currentBottles > 0
+                        ? (IsMobile ? "SANITY CRITICAL (<50%) — TAP [DRINK] TO RESTORE SANITY!" : "SANITY CRITICAL (<50%) — PRESS [Q] TO DRINK ALMOND WATER!")
+                        : "SANITY CRITICAL (<50%) — FIND AND GRAB ALMOND WATER TO STOP HALLUCINATIONS!";
+                }
+            }
+        }
+        else
+        {
+            if (displayedSanity >= 55f) lowSanityToastShown = false;
+            if (drinkAlertLabel != null)
+            {
+                drinkAlertLabel.style.display = DisplayStyle.None;
+            }
         }
 
         bool isPursuit = ChaseSoundtrackDirector.IsPursuitActive;
@@ -305,7 +399,7 @@ public class InventoryHUD : MonoBehaviour
             {
                 lastSanityPct = currentPct;
                 lastStatusTag = statusTag;
-                sanityPercentLabel.text = $"{currentPct}% {statusTag}";
+                sanityPercentLabel.text = string.IsNullOrEmpty(statusTag) ? $"{currentPct}%" : $"{currentPct}% {statusTag}";
                 sanityPercentLabel.style.color = activeColor;
             }
         }
@@ -338,9 +432,14 @@ public class InventoryHUD : MonoBehaviour
         PlayerInventory inv = PlayerInventory.Instance;
         AlmondWaterPickup pickup = (inv != null) ? inv.CurrentTargetPickup : null;
         ChalkController chalk = ChalkController.Instance;
+        bool ventPromptActive = VentHUD.Instance != null && VentHUD.Instance.IsPromptActive;
 
-        if (pickup != null && !PlayerVentController.IsInVent)
+        if (pickup != null && !PlayerVentController.IsInVent && !PlayerLockerController.IsInLocker)
         {
+            if (promptWrapper != null)
+            {
+                promptWrapper.style.bottom = ventPromptActive ? (IsMobile ? 235 : 195) : 120;
+            }
             pickupCard.style.display = DisplayStyle.Flex;
             pickupCard.pickingMode = PickingMode.Position;
 
@@ -355,8 +454,12 @@ public class InventoryHUD : MonoBehaviour
                 pickupActionLabel.text = "TAKE ALMOND WATER";
             }
         }
-        else if (chalk != null && chalk.CanDrawOnWall && !PlayerVentController.IsInVent)
+        else if (!ventPromptActive && chalk != null && chalk.CanDrawOnWall && !PlayerVentController.IsInVent && !PlayerLockerController.IsInLocker)
         {
+            if (promptWrapper != null)
+            {
+                promptWrapper.style.bottom = 120;
+            }
             pickupCard.style.display = DisplayStyle.Flex;
             pickupCard.pickingMode = IsMobile ? PickingMode.Position : PickingMode.Ignore;
 
@@ -375,7 +478,7 @@ public class InventoryHUD : MonoBehaviour
             }
             else
             {
-                pickupKeyLabel.text = "[C]";
+                pickupKeyLabel.text = "[X]";
                 pickupActionLabel.text = $"DRAW {markName}  •  [V] CYCLE";
             }
         }
@@ -388,30 +491,39 @@ public class InventoryHUD : MonoBehaviour
 
     private void UpdateSafeArea()
     {
+        if (root == null || safeContainer == null) return;
+
+        float panelWidth = root.resolvedStyle.width;
+        float panelHeight = root.resolvedStyle.height;
+        if (float.IsNaN(panelWidth) || float.IsNaN(panelHeight) || panelWidth <= 0f || panelHeight <= 0f)
+            return;
+
         Rect sa = Screen.safeArea;
         if (sa.width <= 0f || sa.height <= 0f)
             sa = new Rect(0f, 0f, Screen.width, Screen.height);
 
-        if (sa == lastSafeArea) return;
+        if (sa == lastSafeArea && Screen.width == appliedScreenWidth && Screen.height == appliedScreenHeight)
+            return;
+
         lastSafeArea = sa;
+        appliedScreenWidth = Screen.width;
+        appliedScreenHeight = Screen.height;
 
-        float factorX = 1920f / Mathf.Max(Screen.width, 1);
-        float factorY = 1080f / Mathf.Max(Screen.height, 1);
+        float toPanelX = panelWidth / Mathf.Max(Screen.width, 1f);
+        float toPanelY = panelHeight / Mathf.Max(Screen.height, 1f);
 
-        float insetLeft = sa.xMin * factorX;
-        float insetRight = (Screen.width - sa.xMax) * factorX;
-        float insetTop = (Screen.height - sa.yMax) * factorY;
-        float insetBottom = sa.yMin * factorY;
+        float insetLeft = Mathf.Max(0f, sa.xMin * toPanelX);
+        float insetRight = Mathf.Max(0f, (Screen.width - sa.xMax) * toPanelX);
+        float insetTop = Mathf.Max(0f, (Screen.height - sa.yMax) * toPanelY);
+        float insetBottom = Mathf.Max(0f, sa.yMin * toPanelY);
 
-        if (safeContainer != null)
-        {
-            safeContainer.style.left = insetLeft;
-            safeContainer.style.right = insetRight;
-            safeContainer.style.top = insetTop;
-            safeContainer.style.bottom = insetBottom;
-            safeContainer.style.width = 1920f - insetLeft - insetRight;
-            safeContainer.style.height = 1080f - insetTop - insetBottom;
-        }
+        safeContainer.style.position = Position.Absolute;
+        safeContainer.style.left = insetLeft;
+        safeContainer.style.right = insetRight;
+        safeContainer.style.top = insetTop;
+        safeContainer.style.bottom = insetBottom;
+        safeContainer.style.width = StyleKeyword.Auto;
+        safeContainer.style.height = StyleKeyword.Auto;
     }
 
     // -------------------------------------------------------------------------
@@ -476,7 +588,7 @@ public class InventoryHUD : MonoBehaviour
         safeContainer.Add(pcInventoryCard);
 
         // 4. Pickup & Chalk Prompt Card (Centered horizontally in lower-middle of screen)
-        VisualElement promptWrapper = new VisualElement();
+        promptWrapper = new VisualElement();
         promptWrapper.name = "PickupPrompt_Wrapper";
         promptWrapper.pickingMode = PickingMode.Ignore;
         promptWrapper.style.position = Position.Absolute;
@@ -503,6 +615,10 @@ public class InventoryHUD : MonoBehaviour
         toastWrapper.Add(toastCard);
         safeContainer.Add(toastWrapper);
 
+        // 6. Smily Face Jumpscare Flash Overlay
+        smilyOverlay = BuildSmilyFaceOverlay();
+        root.Add(smilyOverlay);
+
         // Initial state
         if (PlayerSanity.Instance != null)
         {
@@ -513,6 +629,35 @@ public class InventoryHUD : MonoBehaviour
             currentBottles = PlayerInventory.Instance.AlmondWaterCount;
         }
         RefreshInventoryDisplay();
+        UpdateChalkDisplay();
+    }
+
+    private VisualElement BuildSmilyFaceOverlay()
+    {
+        VisualElement overlay = new VisualElement();
+        overlay.name = "SmilyFace_Jumpscare_Overlay";
+        overlay.pickingMode = PickingMode.Ignore;
+        overlay.style.position = Position.Absolute;
+        overlay.style.left = 0;
+        overlay.style.right = 0;
+        overlay.style.top = 0;
+        overlay.style.bottom = 0;
+        overlay.style.backgroundColor = new Color(0.10f, 0.01f, 0.01f, 0.42f);
+        overlay.style.alignItems = Align.Center;
+        overlay.style.justifyContent = Justify.Center;
+        overlay.style.display = DisplayStyle.None;
+
+        smilyFaceImage = new VisualElement();
+        smilyFaceImage.pickingMode = PickingMode.Ignore;
+        smilyFaceImage.style.width = 480;
+        smilyFaceImage.style.height = 480;
+        Texture2D smilyTex = SurvivalManualArtBuilder.GetSmilyFaceTexture();
+        if (smilyTex != null)
+        {
+            smilyFaceImage.style.backgroundImage = new StyleBackground(smilyTex);
+        }
+        overlay.Add(smilyFaceImage);
+        return overlay;
     }
 
     private VisualElement BuildSanityCard()
@@ -540,7 +685,7 @@ public class InventoryHUD : MonoBehaviour
         card.style.paddingTop = 10;
         card.style.paddingBottom = 10;
 
-        // Header Row: "SANITY" & "100% [LUCID]"
+        // Header Row: "SANITY" & "100%"
         VisualElement row = new VisualElement();
         row.style.flexDirection = FlexDirection.Row;
         row.style.justifyContent = Justify.SpaceBetween;
@@ -554,7 +699,7 @@ public class InventoryHUD : MonoBehaviour
         sanityTitleLabel.style.flexShrink = 0;
         row.Add(sanityTitleLabel);
 
-        sanityPercentLabel = new Label("100% [LUCID]");
+        sanityPercentLabel = new Label("100%");
         ApplyFont(sanityPercentLabel, 16, true);
         sanityPercentLabel.style.color = colorPhosphor;
         sanityPercentLabel.style.letterSpacing = 0.8f;
@@ -597,25 +742,16 @@ public class InventoryHUD : MonoBehaviour
         pursuitAlertLabel.style.display = DisplayStyle.None;
         card.Add(pursuitAlertLabel);
 
-        // Header Row 2: "CHALK" & "30 [X]"
-        VisualElement chalkRow = new VisualElement();
-        chalkRow.style.flexDirection = FlexDirection.Row;
-        chalkRow.style.justifyContent = Justify.SpaceBetween;
-        chalkRow.style.alignItems = Align.Center;
-        chalkRow.style.marginTop = 8;
+        // Low Sanity Almond Water Warning (< 50% Sanity)
+        drinkAlertLabel = new Label("⚠️ SANITY BELOW 50% — GRAB & DRINK ALMOND WATER!");
+        ApplyFont(drinkAlertLabel, 12, true);
+        drinkAlertLabel.style.color = colorCaution;
+        drinkAlertLabel.style.letterSpacing = 0.6f;
+        drinkAlertLabel.style.marginTop = 6;
+        drinkAlertLabel.style.whiteSpace = WhiteSpace.Normal;
+        drinkAlertLabel.style.display = DisplayStyle.None;
+        card.Add(drinkAlertLabel);
 
-        Label chalkTitleLabel = new Label("CHALK MARKS");
-        ApplyFont(chalkTitleLabel, 14, true);
-        chalkTitleLabel.style.color = colorPhosphor * 0.80f;
-        chalkTitleLabel.style.letterSpacing = 1.0f;
-        chalkRow.Add(chalkTitleLabel);
-
-        chalkPercentLabel = new Label("30 [X]");
-        ApplyFont(chalkPercentLabel, 15, true);
-        chalkPercentLabel.style.color = colorPhosphor;
-        chalkRow.Add(chalkPercentLabel);
-
-        card.Add(chalkRow);
         return card;
     }
 
@@ -673,14 +809,26 @@ public class InventoryHUD : MonoBehaviour
         mobileBadgeLabel.style.borderBottomRightRadius = 8;
         btn.Add(mobileBadgeLabel);
 
+        bool drinkPointerDown = false;
         btn.RegisterCallback<PointerDownEvent>(evt =>
         {
+            drinkPointerDown = true;
             btn.style.backgroundColor = new Color(0.92f, 0.88f, 0.50f, 0.35f);
+            evt.StopPropagation();
+        });
+
+        btn.RegisterCallback<PointerLeaveEvent>(evt =>
+        {
+            drinkPointerDown = false;
+            btn.style.backgroundColor = new Color(0.06f, 0.08f, 0.06f, 0.85f);
         });
 
         btn.RegisterCallback<PointerUpEvent>(evt =>
         {
             btn.style.backgroundColor = new Color(0.06f, 0.08f, 0.06f, 0.85f);
+            if (!drinkPointerDown) return;
+            drinkPointerDown = false;
+            evt.StopPropagation();
             if (PlayerInventory.Instance != null)
             {
                 PlayerInventory.Instance.UseAlmondWater();
@@ -695,11 +843,11 @@ public class InventoryHUD : MonoBehaviour
         VisualElement btn = new VisualElement();
         btn.pickingMode = PickingMode.Position;
         btn.style.position = Position.Absolute;
-        btn.style.right = 138;
-        btn.style.bottom = 285;
-        btn.style.width = 88;
-        btn.style.height = 88;
-        btn.style.backgroundColor = new Color(0.06f, 0.08f, 0.06f, 0.85f);
+        btn.style.right = IsMobile ? 138 : 36;
+        btn.style.bottom = IsMobile ? 285 : 220;
+        btn.style.width = 92;
+        btn.style.height = 96;
+        btn.style.backgroundColor = new Color(0.05f, 0.07f, 0.05f, 0.90f);
         btn.style.borderLeftColor = colorPhosphor;
         btn.style.borderRightColor = colorPhosphor;
         btn.style.borderTopColor = colorPhosphor;
@@ -708,33 +856,49 @@ public class InventoryHUD : MonoBehaviour
         btn.style.borderRightWidth = 2;
         btn.style.borderTopWidth = 2;
         btn.style.borderBottomWidth = 2;
-        btn.style.borderTopLeftRadius = 44;
-        btn.style.borderTopRightRadius = 44;
-        btn.style.borderBottomLeftRadius = 44;
-        btn.style.borderBottomRightRadius = 44;
+        btn.style.borderTopLeftRadius = 10;
+        btn.style.borderTopRightRadius = 10;
+        btn.style.borderBottomLeftRadius = 10;
+        btn.style.borderBottomRightRadius = 10;
         btn.style.alignItems = Align.Center;
         btn.style.justifyContent = Justify.Center;
+        btn.style.paddingTop = 6;
+        btn.style.paddingBottom = 6;
 
-        Label iconTag = new Label("CHALK");
-        ApplyFont(iconTag, 10, true);
-        iconTag.style.color = colorPhosphor * 0.75f;
-        btn.Add(iconTag);
+        chalkIconImage = new VisualElement();
+        chalkIconImage.pickingMode = PickingMode.Ignore;
+        chalkIconImage.style.width = 34;
+        chalkIconImage.style.height = 34;
+        chalkIconImage.style.marginBottom = 3;
+        Texture2D chalkIconTex = SurvivalManualArtBuilder.GetChalkIcon();
+        if (chalkIconTex != null)
+        {
+            chalkIconImage.style.backgroundImage = new StyleBackground(chalkIconTex);
+        }
+        btn.Add(chalkIconImage);
 
-        mobileChalkSymbolLabel = new Label("X");
-        ApplyFont(mobileChalkSymbolLabel, 16, true);
-        mobileChalkSymbolLabel.style.color = colorPhosphor;
+        mobileChalkKeyLabel = new Label(IsMobile ? "TAP [X]" : "PRESS [X]");
+        ApplyFont(mobileChalkKeyLabel, 11, true);
+        mobileChalkKeyLabel.style.color = colorPhosphor;
+        mobileChalkKeyLabel.style.letterSpacing = 0.5f;
+        btn.Add(mobileChalkKeyLabel);
+
+        mobileChalkSymbolLabel = new Label("CHALK [X]");
+        ApplyFont(mobileChalkSymbolLabel, 10, true);
+        mobileChalkSymbolLabel.style.color = colorPhosphor * 0.78f;
+        mobileChalkSymbolLabel.style.marginTop = 1;
         btn.Add(mobileChalkSymbolLabel);
 
         // Quantity Badge
         mobileChalkBadgeLabel = new Label($"x{currentChalk}");
-        ApplyFont(mobileChalkBadgeLabel, 11, true);
+        ApplyFont(mobileChalkBadgeLabel, 12, true);
         mobileChalkBadgeLabel.style.position = Position.Absolute;
-        mobileChalkBadgeLabel.style.top = -3;
-        mobileChalkBadgeLabel.style.right = -3;
+        mobileChalkBadgeLabel.style.top = -6;
+        mobileChalkBadgeLabel.style.right = -6;
         mobileChalkBadgeLabel.style.backgroundColor = colorPhosphor;
         mobileChalkBadgeLabel.style.color = colorDarkBack;
-        mobileChalkBadgeLabel.style.paddingLeft = 5;
-        mobileChalkBadgeLabel.style.paddingRight = 5;
+        mobileChalkBadgeLabel.style.paddingLeft = 6;
+        mobileChalkBadgeLabel.style.paddingRight = 6;
         mobileChalkBadgeLabel.style.paddingTop = 2;
         mobileChalkBadgeLabel.style.paddingBottom = 2;
         mobileChalkBadgeLabel.style.borderTopLeftRadius = 8;
@@ -743,14 +907,26 @@ public class InventoryHUD : MonoBehaviour
         mobileChalkBadgeLabel.style.borderBottomRightRadius = 8;
         btn.Add(mobileChalkBadgeLabel);
 
+        bool chalkPointerDown = false;
         btn.RegisterCallback<PointerDownEvent>(evt =>
         {
+            chalkPointerDown = true;
             btn.style.backgroundColor = new Color(0.92f, 0.88f, 0.50f, 0.35f);
+            evt.StopPropagation();
+        });
+
+        btn.RegisterCallback<PointerLeaveEvent>(evt =>
+        {
+            chalkPointerDown = false;
+            btn.style.backgroundColor = new Color(0.05f, 0.07f, 0.05f, 0.90f);
         });
 
         btn.RegisterCallback<PointerUpEvent>(evt =>
         {
-            btn.style.backgroundColor = new Color(0.06f, 0.08f, 0.06f, 0.85f);
+            btn.style.backgroundColor = new Color(0.05f, 0.07f, 0.05f, 0.90f);
+            if (!chalkPointerDown) return;
+            chalkPointerDown = false;
+            evt.StopPropagation();
             if (ChalkController.Instance != null)
             {
                 if (ChalkController.Instance.CanDrawOnWall)
@@ -778,20 +954,15 @@ public class InventoryHUD : MonoBehaviour
             _ => "X"
         };
 
-        if (chalkPercentLabel != null)
-        {
-            chalkPercentLabel.text = currentChalk > 0 ? $"{currentChalk} [{symbol}]" : "0 [EMPTY]";
-            chalkPercentLabel.style.color = currentChalk > 5 ? colorPhosphor : colorCaution;
-        }
-
         if (mobileChalkSymbolLabel != null)
         {
-            mobileChalkSymbolLabel.text = symbol;
+            mobileChalkSymbolLabel.text = $"CHALK [{symbol}]";
         }
 
         if (mobileChalkBadgeLabel != null)
         {
             mobileChalkBadgeLabel.text = $"x{currentChalk}";
+            mobileChalkBadgeLabel.style.backgroundColor = currentChalk > 5 ? colorPhosphor : colorCaution;
         }
     }
 

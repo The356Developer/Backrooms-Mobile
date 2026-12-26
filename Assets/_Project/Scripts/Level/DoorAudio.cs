@@ -16,6 +16,8 @@ public static class DoorAudio
     private static AudioClip doorSlamClip;
     private static AudioClip lockerOpenClip;
     private static AudioClip lockerCloseClip;
+    private static AudioClip doorKnockClip;
+    private static AudioClip doorKnockHeavyClip;
 
     public static AudioClip DoorOpen => doorOpenClip ??= (Resources.Load<AudioClip>("SFX/Doors/Door_Open") ?? GenerateDoorOpen());
     public static AudioClip DoorClose => doorCloseClip ??= (Resources.Load<AudioClip>("SFX/Doors/Door_Close") ?? GenerateDoorClose());
@@ -23,6 +25,8 @@ public static class DoorAudio
     public static AudioClip DoorSlam => doorSlamClip ??= (Resources.Load<AudioClip>("SFX/Doors/Door_Slam") ?? GenerateDoorSlam());
     public static AudioClip LockerOpen => lockerOpenClip ??= (Resources.Load<AudioClip>("SFX/Doors/Locker_Open") ?? GenerateLockerOpen());
     public static AudioClip LockerClose => lockerCloseClip ??= (Resources.Load<AudioClip>("SFX/Doors/Locker_Close") ?? GenerateLockerClose());
+    public static AudioClip DoorKnock => doorKnockClip ??= (Resources.Load<AudioClip>("SFX/Doors/Door_Knock") ?? Resources.Load<AudioClip>("SFX/Doors/Door_Rattle"));
+    public static AudioClip DoorKnockHeavy => doorKnockHeavyClip ??= (Resources.Load<AudioClip>("SFX/Doors/Door_Knock_Heavy") ?? DoorKnock);
 
     /// <summary>
     /// Door Open: Crisp brass latch unclicking followed by subtle natural wooden hinge movement.

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using StarterAssets;
 
@@ -12,7 +13,9 @@ using StarterAssets;
 [DisallowMultipleComponent]
 public class FloodedZone : MonoBehaviour
 {
-    private static int _activeZoneCount = 0;
+    public static readonly List<FloodedZone> AllZones = new List<FloodedZone>();
+    private static readonly HashSet<FloodedZone> _occupiedZones = new HashSet<FloodedZone>();
+
     public static bool IsPlayerInWater { get; private set; }
     public static event Action<bool> OnPlayerWaterStateChanged;
 
@@ -20,6 +23,7 @@ public class FloodedZone : MonoBehaviour
     private static Material _cachedWaterMaterial;
 
     private BoxCollider _triggerCollider;
+    public BoxCollider TriggerCollider => _triggerCollider;
 
     private void Awake()
     {
@@ -28,11 +32,23 @@ public class FloodedZone : MonoBehaviour
         _triggerCollider.isTrigger = true;
     }
 
+    private void OnEnable()
+    {
+        if (!AllZones.Contains(this)) AllZones.Add(this);
+    }
+
+    private void OnDisable()
+    {
+        AllZones.Remove(this);
+        _occupiedZones.Remove(this);
+        UpdateWaterState();
+    }
+
     private void OnTriggerEnter(Collider other)
     {
         if (IsPlayer(other))
         {
-            _activeZoneCount++;
+            _occupiedZones.Add(this);
             UpdateWaterState();
         }
     }
@@ -41,17 +57,7 @@ public class FloodedZone : MonoBehaviour
     {
         if (IsPlayer(other))
         {
-            _activeZoneCount = Mathf.Max(0, _activeZoneCount - 1);
-            UpdateWaterState();
-        }
-    }
-
-    private void OnDisable()
-    {
-        // Safety cleanup if object disabled while player inside
-        if (_activeZoneCount > 0)
-        {
-            _activeZoneCount = 0;
+            _occupiedZones.Remove(this);
             UpdateWaterState();
         }
     }
@@ -67,12 +73,72 @@ public class FloodedZone : MonoBehaviour
 
     private static void UpdateWaterState()
     {
-        bool inWater = _activeZoneCount > 0;
+        bool inWater = _occupiedZones.Count > 0;
         if (inWater != IsPlayerInWater)
         {
             IsPlayerInWater = inWater;
             OnPlayerWaterStateChanged?.Invoke(inWater);
+
+            if (inWater)
+            {
+                Vector3 pos = Vector3.zero;
+                CharacterController cc = UnityEngine.Object.FindAnyObjectByType<CharacterController>();
+                if (cc != null)
+                {
+                    pos = cc.transform.position;
+                }
+                else
+                {
+                    GameObject p = GameObject.FindWithTag("Player");
+                    if (p != null) pos = p.transform.position;
+                }
+
+                if (pos != Vector3.zero)
+                {
+                    AudioClip[] clips = GetOrCreateSplashSFX();
+                    if (clips != null && clips.Length > 0)
+                    {
+                        AudioClip splash = clips[UnityEngine.Random.Range(0, clips.Length)];
+                        if (splash != null)
+                        {
+                            AudioSource.PlayClipAtPoint(splash, pos, 0.85f * GameSettings.MasterVolume);
+                        }
+                    }
+
+                    PlayerNoiseEmitter.EmitNoise(pos, 85f);
+                    if (VillainAI.Instance != null)
+                    {
+                        VillainAI.Instance.OnWaterSplashHeard(pos);
+                    }
+                }
+            }
         }
+    }
+
+    /// <summary>
+    /// Foolproof verification: checks whether the specified world position is inside ANY active flooded room bounds.
+    /// This guarantees footsteps instantly revert to dry carpet when leaving the flooded room, even if OnTriggerExit was dropped.
+    /// </summary>
+    public static bool IsPositionInWater(Vector3 worldPos)
+    {
+        for (int i = 0; i < AllZones.Count; i++)
+        {
+            FloodedZone zone = AllZones[i];
+            if (zone == null || !zone.isActiveAndEnabled) continue;
+
+            BoxCollider box = zone._triggerCollider;
+            if (box == null) continue;
+
+            // Check horizontal bounds (XZ) within the room box, and vertical range (-0.1m to +1.2m above floor)
+            Bounds b = box.bounds;
+            if (worldPos.x >= b.min.x && worldPos.x <= b.max.x &&
+                worldPos.z >= b.min.z && worldPos.z <= b.max.z &&
+                worldPos.y >= b.min.y - 0.2f && worldPos.y <= b.max.y + 0.5f)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     // -------------------------------------------------------------------------
@@ -236,16 +302,16 @@ public class FloodedZone : MonoBehaviour
         zoneObj.transform.SetParent(parent, false);
         zoneObj.transform.position = roomCenter;
 
-        // 1. Organic Wet Carpet Puddle Surface at Y = 0.002m
-        // Uses Backrooms/OrganicWetPuddle shader which samples carpet texture in world coordinates
-        // and feathers smoothly to 0% opacity at the borders with natural organic seepage contours.
-        // There are NO straight box outlines and NO floating slabs.
+        // 1. Organic Wet Carpet Puddle Surface at Y = 0.012m (avoids mobile depth-buffer Z-fighting)
+        // Inset slightly inside the room walls so puddles never bleed through partition walls.
+        float insetW = Mathf.Max(0.5f, widthMeters - 0.30f);
+        float insetH = Mathf.Max(0.5f, heightMeters - 0.30f);
         GameObject carpetObj = GameObject.CreatePrimitive(PrimitiveType.Quad);
         carpetObj.name = "OrganicWetCarpet_FloorQuad";
         carpetObj.transform.SetParent(zoneObj.transform, false);
-        carpetObj.transform.localPosition = new Vector3(0f, 0.002f, 0f);
+        carpetObj.transform.localPosition = new Vector3(0f, 0.012f, 0f);
         carpetObj.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-        carpetObj.transform.localScale = new Vector3(widthMeters * 1.02f, heightMeters * 1.02f, 1f);
+        carpetObj.transform.localScale = new Vector3(insetW, insetH, 1f);
 
         Collider carpetCol = carpetObj.GetComponent<Collider>();
         if (carpetCol != null) Destroy(carpetCol);

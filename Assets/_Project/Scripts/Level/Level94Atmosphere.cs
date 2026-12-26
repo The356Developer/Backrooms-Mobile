@@ -14,8 +14,8 @@ public class Level94Atmosphere : MonoBehaviour
     [Header("Fog & Horizon (Linear, Crisp Foreground, Ethereal Blue Horizon)")]
     [SerializeField] bool enableFog = true;
     [SerializeField] Color fogColor = new Color(0.68f, 0.82f, 0.98f); // Pure liminal atmospheric blue
-    [SerializeField] float fogStartDistance = 120f;
-    [SerializeField] float fogEndDistance = 650f;
+    [SerializeField] float fogStartDistance = 20f;
+    [SerializeField] float fogEndDistance = 76f;
 
     [Header("Liminal Sky")]
     [SerializeField] Material skyboxMaterial;
@@ -38,6 +38,7 @@ public class Level94Atmosphere : MonoBehaviour
         SetupSkybox();
         SetupFog();
         SetupAudio();
+        SetupFishEyeBubbleEffect();
         HealPlayerRig();
     }
 
@@ -70,25 +71,27 @@ public class Level94Atmosphere : MonoBehaviour
             cameraRoot.localRotation = Quaternion.identity;
         }
 
-        // Tune CharacterController for smooth hill climbing, curb stepping and standard doorway passage (0.44m diameter, 1.55m height)
+        // Tune CharacterController for smooth hill climbing, curb stepping and standard doorway passage
         var cc = player.GetComponent<CharacterController>();
         if (cc != null)
         {
             cc.radius = 0.22f;
-            cc.height = 1.55f;
+            cc.height = 1.56f;
             cc.center = new Vector3(0f, 0.78f, 0f);
-            cc.slopeLimit = 60.0f;
-            cc.stepOffset = 0.45f;
-            cc.skinWidth = 0.025f;
+            cc.slopeLimit = 55.0f;
+            cc.stepOffset = 0.32f;
+            cc.skinWidth = 0.03f;
             cc.minMoveDistance = 0.0f;
         }
 
-        // Configure FirstPersonController ground detection
+        // Configure FirstPersonController ground detection & realistic Level 94 speed
         var fpc = player.GetComponent<StarterAssets.FirstPersonController>();
         if (fpc != null)
         {
             if (cameraRoot != null) fpc.CinemachineCameraTarget = cameraRoot.gameObject;
             fpc.GroundLayers = ~(1 << 8); // Detect everything except Player
+            fpc.MoveSpeed = 2.85f;
+            fpc.SprintSpeed = 4.75f;
         }
 
         // Fix Cinemachine virtual camera target
@@ -140,6 +143,12 @@ public class Level94Atmosphere : MonoBehaviour
         {
             gameObject.AddComponent<Level94HorizonLandscape>();
         }
+
+        // Ensure Procedural Grass Tufts & Rocks Nature Decorator
+        if (GetComponent<Level94NatureDecorator>() == null)
+        {
+            gameObject.AddComponent<Level94NatureDecorator>();
+        }
     }
 
     [ContextMenu("Apply Atmosphere Settings")]
@@ -173,7 +182,14 @@ public class Level94Atmosphere : MonoBehaviour
         directionalSun.color = sunColor;
         directionalSun.intensity = sunIntensity;
         directionalSun.transform.rotation = Quaternion.Euler(sunAngles);
-        directionalSun.shadows = LightShadows.Soft;
+        if (PlatformUtils.IsMobile)
+        {
+            directionalSun.shadows = GameSettings.QualityLevel <= 0 ? LightShadows.None : LightShadows.Hard;
+        }
+        else
+        {
+            directionalSun.shadows = LightShadows.Soft;
+        }
 
         // Liminal ambient lighting (warm sun / pure blue sky / neutral ground fill)
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
@@ -245,11 +261,80 @@ public class Level94Atmosphere : MonoBehaviour
         }
     }
 
+    public void SetupFishEyeBubbleEffect()
+    {
+        Camera cam = Camera.main;
+        if (cam != null)
+        {
+            if (PlatformUtils.IsMobile)
+            {
+                cam.farClipPlane = Mathf.Min(cam.farClipPlane, 250f);
+                cam.allowMSAA = false;
+            }
+            var uacd = cam.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+            if (uacd != null) uacd.renderPostProcessing = true;
+        }
+
+        GameObject volumeObj = GameObject.Find("Level94_PostProcess_Volume");
+        if (volumeObj == null) volumeObj = new GameObject("Level94_PostProcess_Volume");
+
+        var volume = volumeObj.GetComponent<UnityEngine.Rendering.Volume>();
+        if (volume == null) volume = volumeObj.AddComponent<UnityEngine.Rendering.Volume>();
+
+        volume.isGlobal = true;
+        volume.priority = 10;
+        volume.weight = 1.0f;
+
+        if (volume.profile == null)
+        {
+            volume.profile = ScriptableObject.CreateInstance<UnityEngine.Rendering.VolumeProfile>();
+            volume.profile.name = "Level94_FishEye_Profile";
+        }
+
+        // 1. Fisheye / Barrel Lens Distortion
+        if (!volume.profile.TryGet<UnityEngine.Rendering.Universal.LensDistortion>(out var lensDist))
+        {
+            lensDist = volume.profile.Add<UnityEngine.Rendering.Universal.LensDistortion>(true);
+        }
+        lensDist.active = true;
+        lensDist.intensity.Override(-0.35f); // Authentic curved barrel / fishbubble peephole lens
+        lensDist.xMultiplier.Override(1.0f);
+        lensDist.yMultiplier.Override(1.0f);
+        lensDist.center.Override(new Vector2(0.5f, 0.5f));
+        lensDist.scale.Override(1.0f);
+
+        // 2. Rounded Vignette (Fishbubble circular curvature)
+        if (!volume.profile.TryGet<UnityEngine.Rendering.Universal.Vignette>(out var vignette))
+        {
+            vignette = volume.profile.Add<UnityEngine.Rendering.Universal.Vignette>(true);
+        }
+        vignette.active = true;
+        vignette.intensity.Override(0.30f);
+        vignette.smoothness.Override(0.50f);
+        vignette.rounded.Override(true);
+
+        // 3. Chromatic Aberration (Psychological lens fringe - skip on mobile budget tiers for GPU fillrate)
+        if (!volume.profile.TryGet<UnityEngine.Rendering.Universal.ChromaticAberration>(out var chroma))
+        {
+            chroma = volume.profile.Add<UnityEngine.Rendering.Universal.ChromaticAberration>(true);
+        }
+        bool enableChroma = !PlatformUtils.IsMobile || GameSettings.QualityLevel >= 2;
+        chroma.active = enableChroma;
+        chroma.intensity.Override(0.24f);
+    }
+
+    private float _lastAppliedVolume = -1f;
+
     void Update()
     {
         if (audioSource != null)
         {
-            audioSource.volume = musicVolume * GameSettings.MusicVolume;
+            float targetVol = musicVolume * GameSettings.MusicVolume;
+            if (!Mathf.Approximately(targetVol, _lastAppliedVolume))
+            {
+                _lastAppliedVolume = targetVol;
+                audioSource.volume = targetVol;
+            }
         }
     }
 }

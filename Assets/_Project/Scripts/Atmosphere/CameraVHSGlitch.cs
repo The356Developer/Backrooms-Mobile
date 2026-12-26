@@ -19,7 +19,7 @@ public class CameraVHSGlitch : MonoBehaviour
 
     [Header("Distance Tuning")]
     [Tooltip("Whether the screen glitches as the villain approaches the player. Set to false to disable proximity glitching.")]
-    public bool enableProximityGlitch = false;
+    public bool enableProximityGlitch = true;
     [Tooltip("Distance at which subtle glitching begins (metres).")]
     public float maxGlitchDistance = 16f;
     [Tooltip("Distance at which heavy screen tearing and static occurs (metres).")]
@@ -72,6 +72,15 @@ public class CameraVHSGlitch : MonoBehaviour
 
     public static CameraVHSGlitch Instance { get; private set; }
 
+    /// <summary>
+    /// Triggers a brief VHS tracking-bar / static burst (e.g. when Bacteria ambushes from off-screen).
+    /// </summary>
+    public void TriggerAlertBurst(float intensity = 0.35f)
+    {
+        burstIntensity = Mathf.Max(burstIntensity, Mathf.Clamp01(intensity));
+        burstTimer = Mathf.Max(burstTimer, 0.35f);
+    }
+
     void Awake()
     {
         Instance = this;
@@ -115,6 +124,15 @@ public class CameraVHSGlitch : MonoBehaviour
             Instance.currentGlitch = 1f;
             Instance.targetGlitch = 1f;
             Instance.burstIntensity = 0.5f;
+        }
+    }
+
+    public static void TriggerHallucinationPulse(float intensity = 0.55f)
+    {
+        if (Instance != null)
+        {
+            Instance.currentGlitch = Mathf.Max(Instance.currentGlitch, intensity);
+            Instance.burstIntensity = Mathf.Max(Instance.burstIntensity, intensity * 0.6f);
         }
     }
 
@@ -530,6 +548,14 @@ public class CameraVHSGlitch : MonoBehaviour
 
     void UpdateOSD(float glitch)
     {
+        if (osdContainer != null)
+        {
+            bool hideOsd = VictoryController.IsGameWon || GameOverController.IsGameOver;
+            if (osdContainer.gameObject.activeSelf == hideOsd)
+                osdContainer.gameObject.SetActive(!hideOsd);
+            if (hideOsd) return;
+        }
+
         UpdateOSDLayout();
 
         if (recText != null)

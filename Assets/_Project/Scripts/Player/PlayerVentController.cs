@@ -143,6 +143,7 @@ public class PlayerVentController : MonoBehaviour
         }
 
         if (PauseMenuController.IsPaused) return;
+        if (PlayerLockerController.IsInLocker || PlayerLockerController.HasControl) return;
 
         if (cooldown > 0f) cooldown -= Time.deltaTime;
 
@@ -190,7 +191,12 @@ public class PlayerVentController : MonoBehaviour
 
         if (spot == null)
         {
-            hud.SetPrompt(VentHUD.PromptMode.None);
+            if (hud.CurrentMode == VentHUD.PromptMode.Enter ||
+                hud.CurrentMode == VentHUD.PromptMode.Leave ||
+                hud.CurrentMode == VentHUD.PromptMode.TooClose)
+            {
+                hud.SetPrompt(VentHUD.PromptMode.None);
+            }
             return;
         }
 

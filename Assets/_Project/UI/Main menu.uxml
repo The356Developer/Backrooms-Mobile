@@ -16,47 +16,44 @@
 
         <!-- ============================ left: title + buttons ============================ -->
         <ui:VisualElement name="left-column" class="left-column">
+            <ui:VisualElement name="left-column-card" class="left-column-card">
 
-            <ui:Label name="eyebrow" class="eyebrow" text="SECTOR 0 &#183; HUM 60HZ" />
-            <ui:VisualElement name="title-logo" class="title-logo is-hidden" picking-mode="Ignore" />
-            <ui:Label name="title" class="title" text="BACKROOMS" />
-            <ui:Label name="subtitle" class="subtitle" text="NO EXIT" />
-            <ui:VisualElement class="divider" picking-mode="Ignore" />
+                <ui:Label name="eyebrow" class="eyebrow" text="[ TAPE_00 // SECTOR 0 · 60HZ ]" />
+                <ui:VisualElement name="title-logo" class="title-logo" picking-mode="Ignore" />
+                <ui:Label name="title" class="title is-hidden" text="BACKROOMS" />
+                <ui:Label name="subtitle" class="subtitle is-hidden" text="NO EXIT" />
+                <ui:VisualElement class="divider" picking-mode="Ignore" />
 
-            <ui:VisualElement name="menu-list" class="menu-list">
+                <ui:VisualElement name="menu-list" class="menu-list">
 
-                <ui:VisualElement name="menu-item-continue" class="menu-item is-hidden">
-                    <ui:Label class="menu-item-marker" text="&gt;" />
-                    <ui:Button name="continue-button" class="menu-button menu-button--highlight" text="RESUME LEVEL 94" />
+                    <ui:VisualElement name="menu-item-play" class="menu-item">
+                        <ui:Label class="menu-item-marker is-hidden" text="&gt;" />
+                        <ui:Button name="play-button" class="menu-button menu-button--primary" text="▶  NEW GAME" />
+                    </ui:VisualElement>
+
+                    <ui:VisualElement name="menu-item-settings" class="menu-item">
+                        <ui:Label class="menu-item-marker is-hidden" text="&gt;" />
+                        <ui:Button name="settings-button" class="menu-button" text="SETTINGS" />
+                    </ui:VisualElement>
+
+                    <ui:VisualElement name="menu-item-controls" class="menu-item">
+                        <ui:Label class="menu-item-marker is-hidden" text="&gt;" />
+                        <ui:Button name="controls-button" class="menu-button" text="CONTROLS" />
+                    </ui:VisualElement>
+
+                    <ui:VisualElement name="menu-item-quit" class="menu-item">
+                        <ui:Label class="menu-item-marker is-hidden" text="&gt;" />
+                        <ui:Button name="quit-button" class="menu-button menu-button--danger" text="QUIT" />
+                    </ui:VisualElement>
+
                 </ui:VisualElement>
 
-                <ui:VisualElement name="menu-item-play" class="menu-item">
-                    <ui:Label class="menu-item-marker" text="&gt;" />
-                    <ui:Button name="play-button" class="menu-button" text="ENTER" />
-                </ui:VisualElement>
-
-                <ui:VisualElement name="menu-item-settings" class="menu-item">
-                    <ui:Label class="menu-item-marker" text="&gt;" />
-                    <ui:Button name="settings-button" class="menu-button" text="SETTINGS" />
-                </ui:VisualElement>
-
-                <ui:VisualElement name="menu-item-controls" class="menu-item">
-                    <ui:Label class="menu-item-marker" text="&gt;" />
-                    <ui:Button name="controls-button" class="menu-button" text="CONTROLS" />
-                </ui:VisualElement>
-
-                <ui:VisualElement name="menu-item-quit" class="menu-item">
-                    <ui:Label class="menu-item-marker" text="&gt;" />
-                    <ui:Button name="quit-button" class="menu-button menu-button--danger" text="QUIT" />
-                </ui:VisualElement>
-
+                <ui:Label name="hint" class="hint is-hidden" text="" />
             </ui:VisualElement>
-
-            <ui:Label name="hint" class="hint" text="TAP A CHOICE OR USE THE ARROW KEYS" />
         </ui:VisualElement>
 
-        <!-- ============================ top right: version ============================ -->
-        <ui:VisualElement name="version-block" class="version-block">
+        <!-- ============================ top right: version (hidden) ============================ -->
+        <ui:VisualElement name="version-block" class="version-block is-hidden">
             <ui:VisualElement class="version-rule" picking-mode="Ignore" />
             <ui:Label name="version-label" class="version-label" text="v0.0.0" />
             <ui:Label name="build-label" class="build-label" text="BUILD" />
@@ -74,31 +71,77 @@
                 <ui:Label name="settings-heading" class="overlay-heading" text="SETTINGS" />
                 <ui:VisualElement class="divider" picking-mode="Ignore" />
 
-                <ui:ScrollView class="settings-scroll" mode="Vertical" horizontal-scroller-visibility="Hidden">
-                    <ui:Slider name="volume-slider" class="setting-slider" label="MASTER VOLUME" low-value="0" high-value="100" value="80" />
-                    <ui:Label name="volume-value" class="setting-value" text="80%" />
+                <!-- Icon Category Tabs: Audio / Graphics / Sensitivity -->
+                <ui:VisualElement name="settings-tabs" class="settings-tab-bar">
+                    <ui:Button name="settings-tab-audio-btn" class="settings-tab-btn is-tab-active">
+                        <ui:VisualElement name="settings-icon-audio" class="settings-tab-icon" picking-mode="Ignore" />
+                        <ui:Label class="settings-tab-label" text="AUDIO" picking-mode="Ignore" />
+                    </ui:Button>
+                    <ui:Button name="settings-tab-graphics-btn" class="settings-tab-btn">
+                        <ui:VisualElement name="settings-icon-graphics" class="settings-tab-icon" picking-mode="Ignore" />
+                        <ui:Label class="settings-tab-label" text="GRAPHICS" picking-mode="Ignore" />
+                    </ui:Button>
+                    <ui:Button name="settings-tab-input-btn" class="settings-tab-btn">
+                        <ui:VisualElement name="settings-icon-input" class="settings-tab-icon" picking-mode="Ignore" />
+                        <ui:Label class="settings-tab-label" text="INPUT" picking-mode="Ignore" />
+                    </ui:Button>
+                </ui:VisualElement>
 
-                    <ui:Slider name="music-slider" class="setting-slider" label="MUSIC VOLUME" low-value="0" high-value="100" value="25" />
-                    <ui:Label name="music-value" class="setting-value" text="25%" />
+                <!-- AUDIO CATEGORY -->
+                <ui:VisualElement name="settings-cat-audio" class="settings-category">
+                    <ui:VisualElement class="setting-row-block">
+                        <ui:VisualElement class="setting-header-row">
+                            <ui:Label class="setting-label" text="MASTER VOLUME" />
+                            <ui:Label name="volume-value" class="setting-value" text="80%" />
+                        </ui:VisualElement>
+                        <ui:Slider name="volume-slider" class="setting-slider" low-value="0" high-value="100" value="80" />
+                    </ui:VisualElement>
 
-                    <ui:Slider name="sensitivity-slider" class="setting-slider" label="SENSITIVITY" low-value="10" high-value="200" value="100" />
-                    <ui:Label name="sensitivity-value" class="setting-value" text="100%" />
+                    <ui:VisualElement class="setting-row-block">
+                        <ui:VisualElement class="setting-header-row">
+                            <ui:Label class="setting-label" text="MUSIC VOLUME" />
+                            <ui:Label name="music-value" class="setting-value" text="25%" />
+                        </ui:VisualElement>
+                        <ui:Slider name="music-slider" class="setting-slider" low-value="0" high-value="100" value="25" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
 
-                    <ui:Slider name="brightness-slider" class="setting-slider" label="BRIGHTNESS" low-value="0" high-value="100" value="50" />
-                    <ui:Label name="brightness-value" class="setting-value" text="50%" />
+                <!-- GRAPHICS CATEGORY -->
+                <ui:VisualElement name="settings-cat-graphics" class="settings-category is-hidden">
+                    <ui:VisualElement class="setting-row-block">
+                        <ui:VisualElement class="setting-header-row">
+                            <ui:Label class="setting-label" text="BRIGHTNESS" />
+                            <ui:Label name="brightness-value" class="setting-value" text="50%" />
+                        </ui:VisualElement>
+                        <ui:Slider name="brightness-slider" class="setting-slider" low-value="0" high-value="100" value="50" />
+                    </ui:VisualElement>
 
-                    <!-- Mobile-friendly segmented graphics quality selector -->
                     <ui:VisualElement name="graphics-group" class="setting-group">
                         <ui:Label class="setting-group-label" text="GRAPHICS QUALITY" />
                         <ui:VisualElement name="graphics-selector" class="segmented-selector" />
                     </ui:VisualElement>
 
-                    <!-- Mobile-friendly segmented target framerate selector -->
                     <ui:VisualElement name="framerate-group" class="setting-group">
                         <ui:Label class="setting-group-label" text="TARGET FRAMERATE" />
                         <ui:VisualElement name="framerate-selector" class="segmented-selector" />
                     </ui:VisualElement>
-                </ui:ScrollView>
+
+                    <ui:VisualElement name="vsync-group" class="setting-group">
+                        <ui:Label class="setting-group-label" text="VSYNC" />
+                        <ui:VisualElement name="vsync-selector" class="segmented-selector" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
+
+                <!-- INPUT CATEGORY -->
+                <ui:VisualElement name="settings-cat-input" class="settings-category is-hidden">
+                    <ui:VisualElement class="setting-row-block">
+                        <ui:VisualElement class="setting-header-row">
+                            <ui:Label class="setting-label" text="LOOK SENSITIVITY" />
+                            <ui:Label name="sensitivity-value" class="setting-value" text="100%" />
+                        </ui:VisualElement>
+                        <ui:Slider name="sensitivity-slider" class="setting-slider" low-value="10" high-value="200" value="100" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
 
                 <ui:Button name="settings-close-button" class="overlay-button" text="BACK" />
             </ui:VisualElement>
@@ -136,14 +179,14 @@
                     </ui:VisualElement>
                     <ui:VisualElement class="key-row">
                         <ui:Label class="key" text="TAP PROMPT" />
-                        <ui:Label class="key-desc" text="TAKE ALMOND WATER" />
+                        <ui:Label class="key-desc" text="TAKE ALMOND WATER / ENTER VENT" />
                     </ui:VisualElement>
                     <ui:VisualElement class="key-row">
                         <ui:Label class="key" text="ALMOND BUTTON" />
                         <ui:Label class="key-desc" text="DRINK (RESTORE SANITY)" />
                     </ui:VisualElement>
                     <ui:VisualElement class="key-row">
-                        <ui:Label class="key" text="CHALK BUTTON" />
+                        <ui:Label class="key" text="CHALK BUTTON [X]" />
                         <ui:Label class="key-desc" text="DRAW / CYCLE MARK" />
                     </ui:VisualElement>
                     <ui:VisualElement class="key-row">
@@ -164,14 +207,14 @@
                     </ui:VisualElement>
                     <ui:VisualElement class="key-row">
                         <ui:Label class="key" text="E" />
-                        <ui:Label class="key-desc" text="TAKE ALMOND WATER / INTERACT" />
+                        <ui:Label class="key-desc" text="TAKE ALMOND WATER / ENTER VENT / DOOR" />
                     </ui:VisualElement>
                     <ui:VisualElement class="key-row">
                         <ui:Label class="key" text="Q" />
                         <ui:Label class="key-desc" text="DRINK ALMOND WATER (HEAL)" />
                     </ui:VisualElement>
                     <ui:VisualElement class="key-row">
-                        <ui:Label class="key" text="C" />
+                        <ui:Label class="key" text="X" />
                         <ui:Label class="key-desc" text="DRAW CHALK MARK ON WALL" />
                     </ui:VisualElement>
                     <ui:VisualElement class="key-row">
@@ -197,6 +240,34 @@
                 </ui:VisualElement>
 
                 <ui:Button name="controls-close-button" class="overlay-button" text="BACK" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+
+        <!-- ============================ boot splash overlay ============================ -->
+        <ui:VisualElement name="splash-overlay" class="splash-overlay">
+            <ui:VisualElement name="splash-scanlines" class="fx-scanlines" picking-mode="Ignore" />
+            <ui:VisualElement name="splash-vignette" class="fx-vignette" picking-mode="Ignore" />
+
+            <!-- Top HUD Bar: PLAY ▶ SP and REC [●] -->
+            <ui:VisualElement name="splash-hud-top" class="splash-hud-top" picking-mode="Ignore">
+                <ui:VisualElement class="splash-hud-play-box" picking-mode="Ignore">
+                    <ui:Label name="splash-play" class="splash-hud-text splash-glow" text="PLAY &#9654;" />
+                    <ui:Label name="splash-sp" class="splash-hud-subtext" text="SP" />
+                </ui:VisualElement>
+                <ui:Label name="splash-rec" class="splash-hud-text splash-rec-text" text="&#9679; REC" />
+            </ui:VisualElement>
+
+            <!-- Center: High-Res Bacteria Level 0 Logo -->
+            <ui:VisualElement class="splash-center-container" picking-mode="Ignore">
+                <ui:VisualElement name="splash-logo" class="splash-logo-image" picking-mode="Ignore" />
+                <ui:Label name="splash-sub" class="splash-sub-label" text="LEVEL 0 // FOUND FOOTAGE ARCHIVE" />
+            </ui:VisualElement>
+
+            <!-- Bottom HUD Bar: Date, Skip Hint, Running Timecode -->
+            <ui:VisualElement name="splash-hud-bottom" class="splash-hud-bottom" picking-mode="Ignore">
+                <ui:Label name="splash-date" class="splash-hud-text" text="OCT. 23 1996" />
+                <ui:Label name="splash-skip" class="splash-skip-text" text="[ TAP SCREEN OR PRESS ANY KEY TO SKIP ]" />
+                <ui:Label name="splash-timecode" class="splash-hud-text splash-timecode-text" text="00:00:01" />
             </ui:VisualElement>
         </ui:VisualElement>
 

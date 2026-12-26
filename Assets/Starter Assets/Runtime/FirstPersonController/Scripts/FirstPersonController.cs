@@ -116,7 +116,7 @@ namespace StarterAssets
 			get
 			{
 				#if ENABLE_INPUT_SYSTEM
-				return _playerInput.currentControlScheme == "KeyboardMouse";
+				return _playerInput != null && _playerInput.currentControlScheme == "KeyboardMouse";
 				#else
 				return false;
 				#endif
@@ -126,6 +126,10 @@ namespace StarterAssets
 		private void Awake()
 		{
 			_sensitivity = Mathf.Clamp(PlayerPrefs.GetFloat("backrooms.sensitivity", 1f), 0.1f, 2f);
+
+			// Prevent child CapsuleCollider / placeholder mesh from self-colliding with CharacterController
+			// (Self-collision on Layer 8 pushes the CharacterController downward through thin terrain meshes!)
+			DisableSelfCollidingChildren();
 
 			_stamina = GetComponent<PlayerStamina>();
 			if (_stamina == null)
@@ -137,6 +141,27 @@ namespace StarterAssets
 			if (_mainCamera == null)
 			{
 				_mainCamera = GameObject.FindGameObjectWithTag("MainCamera");
+			}
+		}
+
+		private void DisableSelfCollidingChildren()
+		{
+			Collider[] childCols = GetComponentsInChildren<Collider>(true);
+			for (int i = 0; i < childCols.Length; i++)
+			{
+				Collider c = childCols[i];
+				if (c == null || c is CharacterController) continue;
+				if (c.transform != transform)
+				{
+					c.enabled = false;
+				}
+			}
+
+			Transform placeholderCapsule = transform.Find("Capsule");
+			if (placeholderCapsule != null)
+			{
+				MeshRenderer mr = placeholderCapsule.GetComponent<MeshRenderer>();
+				if (mr != null) mr.enabled = false;
 			}
 		}
 
@@ -165,6 +190,13 @@ namespace StarterAssets
 			Debug.LogError( "Starter Assets package is missing dependencies. Please use Tools/Starter Assets/Reinstall Dependencies to fix it");
 #endif
 
+			// Ensure player layer (8) can never register as GroundLayers and prevent self-grounding bugs
+			GroundLayers &= ~(1 << 8);
+			if (GroundLayers.value == 0)
+			{
+				GroundLayers = ~(1 << 8);
+			}
+
 			// reset our timeouts on start
 			_jumpTimeoutDelta = JumpTimeout;
 			_fallTimeoutDelta = FallTimeout;
@@ -172,9 +204,10 @@ namespace StarterAssets
 
 		private void Update()
 		{
-			JumpAndGravity();
+			float dt = Mathf.Min(Time.deltaTime, 0.05f);
+			JumpAndGravity(dt);
 			GroundedCheck();
-			Move();
+			Move(dt);
 		}
 
 		private void LateUpdate()
@@ -190,13 +223,18 @@ namespace StarterAssets
 				return;
 			}
 
-			// Fallback sphere check when leaving ledges or on slopes
+			// Fallback sphere check synced with actual CharacterController radius
+			float checkRadius = _controller != null
+				? Mathf.Min(GroundedRadius, Mathf.Max(0.16f, _controller.radius * 0.90f))
+				: GroundedRadius;
 			Vector3 spherePosition = new Vector3(transform.position.x, transform.position.y - GroundedOffset, transform.position.z);
-			Grounded = Physics.CheckSphere(spherePosition, GroundedRadius, GroundLayers, QueryTriggerInteraction.Ignore);
+			Grounded = Physics.CheckSphere(spherePosition, checkRadius, GroundLayers, QueryTriggerInteraction.Ignore);
 		}
 
 		private void CameraRotation()
 		{
+			if (Time.timeScale == 0f || _input == null) return;
+
 			// if there is an input
 			if (_input.look.sqrMagnitude >= _threshold)
 			{
@@ -222,7 +260,7 @@ namespace StarterAssets
 			}
 		}
 
-		private void Move()
+		private void Move(float dt)
 		{
 			bool isMoving = _input.move != Vector2.zero;
 			bool wantsToSprint = _input.sprint && isMoving && Grounded;
@@ -231,7 +269,7 @@ namespace StarterAssets
 
 			if (_stamina != null)
 			{
-				_stamina.UpdateMovement(_isSprinting, isMoving, Time.deltaTime);
+				_stamina.UpdateMovement(_isSprinting, isMoving, dt);
 			}
 
 			// set target speed based on move speed, sprint speed and whether sprint is actively maintained
@@ -241,37 +279,89 @@ namespace StarterAssets
 			float inputMagnitude = _input.analogMovement ? _input.move.magnitude : 1f;
 
 			// Accelerate smoothly and responsively towards target speed
-			_speed = Mathf.MoveTowards(_speed, targetSpeed * inputMagnitude, Time.deltaTime * SpeedChangeRate);
+			_speed = Mathf.MoveTowards(_speed, targetSpeed * inputMagnitude, dt * SpeedChangeRate);
 			_speed = Mathf.Round(_speed * 1000f) / 1000f;
 
 			// normalise input direction
-			Vector3 inputDirection = new Vector3(_input.move.x, 0.0f, _input.move.y).normalized;
-
+			Vector3 inputDirection = Vector3.zero;
 			if (_input.move != Vector2.zero)
 			{
 				inputDirection = transform.right * _input.move.x + transform.forward * _input.move.y;
+				if (inputDirection.sqrMagnitude > 0.0001f)
+				{
+					inputDirection.Normalize();
+				}
 			}
 
 			// Smooth slope projection: prevents jittering, snagging, or speed drops when running up/down rolling hills
-			if (Grounded && Physics.Raycast(transform.position + Vector3.up * 0.25f, Vector3.down, out RaycastHit slopeHit, 0.85f, GroundLayers, QueryTriggerInteraction.Ignore))
+			if (Grounded && inputDirection.sqrMagnitude > 0.0001f &&
+				Physics.Raycast(transform.position + Vector3.up * 0.25f, Vector3.down, out RaycastHit slopeHit, 0.85f, GroundLayers, QueryTriggerInteraction.Ignore))
 			{
-				inputDirection = Vector3.ProjectOnPlane(inputDirection, slopeHit.normal);
+				inputDirection = Vector3.ProjectOnPlane(inputDirection, slopeHit.normal).normalized;
 			}
 
-			// move the player
+			// move the player with anti-tunneling substepping on mobile frame drops
 			if (_controller != null && _controller.enabled)
 			{
-				CollisionFlags flags = _controller.Move(inputDirection.normalized * (_speed * Time.deltaTime) + new Vector3(0.0f, _verticalVelocity, 0.0f) * Time.deltaTime);
+				Vector3 totalMotion = inputDirection * (_speed * dt) + new Vector3(0.0f, _verticalVelocity * dt, 0.0f);
+				float totalDist = totalMotion.magnitude;
+				CollisionFlags flags = CollisionFlags.None;
+
+				const float maxStepDist = 0.12f;
+				if (totalDist > maxStepDist)
+				{
+					int subSteps = Mathf.Clamp(Mathf.CeilToInt(totalDist / maxStepDist), 2, 6);
+					Vector3 stepDelta = totalMotion / subSteps;
+					for (int s = 0; s < subSteps; s++)
+					{
+						if (!_controller.enabled) break;
+						flags |= _controller.Move(stepDelta);
+					}
+				}
+				else
+				{
+					flags = _controller.Move(totalMotion);
+				}
 
 				// Head-bump / Ceiling hit detection: cancel upward velocity immediately so player drops naturally
 				if ((flags & CollisionFlags.Above) != 0 && _verticalVelocity > 0.0f)
 				{
 					_verticalVelocity = -0.5f;
 				}
+
+				// Under-world clip safeguard: recover cleanly if a frame spike tunneled the capsule beneath all terrain
+				RecoverIfClippedUnderWorld();
 			}
 
 			// Dynamic Sprint FOV
-			UpdateSprintFov();
+			UpdateSprintFov(dt);
+		}
+
+		private void RecoverIfClippedUnderWorld()
+		{
+			if (Grounded && transform.position.y > -25f) return;
+			if (_verticalVelocity > -4.5f && transform.position.y > -25f) return;
+			if (Time.time < _nextVoidCheckTime) return;
+			_nextVoidCheckTime = Time.time + 0.12f;
+
+			Vector3 pos = transform.position;
+
+			// If solid ground still exists beneath us (normal falling / jumping / hillside), do nothing
+			if (pos.y > -25f && Physics.Raycast(pos + Vector3.up * 0.5f, Vector3.down, 250f, GroundLayers, QueryTriggerInteraction.Ignore))
+			{
+				return;
+			}
+
+			// We are below all ground colliders: probe downward from sky/overhead to restore player onto surface
+			float castStartY = Mathf.Max(pos.y + 45f, 80f);
+			if (Physics.Raycast(new Vector3(pos.x, castStartY, pos.z), Vector3.down, out RaycastHit recoverHit, castStartY + 120f, GroundLayers, QueryTriggerInteraction.Ignore))
+			{
+				_controller.enabled = false;
+				transform.position = recoverHit.point + Vector3.up * 0.15f;
+				Physics.SyncTransforms();
+				_verticalVelocity = -2f;
+				_controller.enabled = true;
+			}
 		}
 
 		private Component _cachedCinemachineCam;
@@ -279,8 +369,10 @@ namespace StarterAssets
 		private System.Reflection.FieldInfo _fovField;
 		private float _baseFov = 65f;
 		private bool _fovInitialized = false;
+		private float _lastAppliedFov = -1f;
+		private float _nextVoidCheckTime = 0f;
 
-		private void UpdateSprintFov()
+		private void UpdateSprintFov(float dt)
 		{
 			if (!_fovInitialized)
 			{
@@ -303,6 +395,7 @@ namespace StarterAssets
 									{
 										_fovField = fovField;
 										_baseFov = (float)fovField.GetValue(lensVal);
+										_lastAppliedFov = _baseFov;
 										_fovInitialized = true;
 									}
 								}
@@ -316,19 +409,26 @@ namespace StarterAssets
 
 			if (_cachedCinemachineCam != null && _lensProperty != null && _fovField != null)
 			{
+				float targetFov = _isSprinting && _speed > MoveSpeed + 0.5f ? _baseFov + 10f : _baseFov;
+				if (_lastAppliedFov > 0f && Mathf.Abs(_lastAppliedFov - targetFov) < 0.02f)
+				{
+					return;
+				}
+
 				var lensVal = _lensProperty.GetValue(_cachedCinemachineCam);
 				if (lensVal != null)
 				{
 					float currentFov = (float)_fovField.GetValue(lensVal);
-					float targetFov = _isSprinting && _speed > MoveSpeed + 0.5f ? _baseFov + 10f : _baseFov;
-					float newFov = Mathf.Lerp(currentFov, targetFov, Time.deltaTime * 6.5f);
+					float newFov = Mathf.Lerp(currentFov, targetFov, dt * 6.5f);
+					if (Mathf.Abs(newFov - targetFov) < 0.02f) newFov = targetFov;
+					_lastAppliedFov = newFov;
 					_fovField.SetValue(lensVal, newFov);
 					_lensProperty.SetValue(_cachedCinemachineCam, lensVal);
 				}
 			}
 		}
 
-		private void JumpAndGravity()
+		private void JumpAndGravity(float dt)
 		{
 			// If controller is disabled (e.g. scripted sequence, sitting on couch, hiding in locker), keep velocity neutral
 			if (_controller != null && !_controller.enabled)
@@ -373,7 +473,7 @@ namespace StarterAssets
 				// jump timeout
 				if (_jumpTimeoutDelta >= 0.0f)
 				{
-					_jumpTimeoutDelta -= Time.deltaTime;
+					_jumpTimeoutDelta -= dt;
 				}
 			}
 			else
@@ -384,17 +484,22 @@ namespace StarterAssets
 				// fall timeout
 				if (_fallTimeoutDelta >= 0.0f)
 				{
-					_fallTimeoutDelta -= Time.deltaTime;
+					_fallTimeoutDelta -= dt;
 				}
 
 				// if we are not grounded, do not jump
 				_input.jump = false;
 			}
 
-			// apply gravity over time if under terminal (multiply by delta time twice to linearly speed up over time)
-			if (_verticalVelocity < _terminalVelocity)
+			// Clamp downward fall speed properly so mobile frame spikes cannot accelerate player into tunneling
+			float maxFallVelocity = -Mathf.Min(Mathf.Abs(_terminalVelocity), 26.0f);
+			if (_verticalVelocity > maxFallVelocity)
 			{
-				_verticalVelocity += Gravity * Time.deltaTime;
+				_verticalVelocity += Gravity * dt;
+				if (_verticalVelocity < maxFallVelocity)
+				{
+					_verticalVelocity = maxFallVelocity;
+				}
 			}
 		}
 

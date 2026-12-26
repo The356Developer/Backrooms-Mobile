@@ -69,6 +69,7 @@ public class BackroomsFluorescentLight : MonoBehaviour
     private static Transform cachedPlayerTransform;
     private static Transform cachedMonsterTransform;
     private static float nextEntityCacheTime;
+    private bool wasSteadyLastFrame;
 
     public FixtureStyle Style => style;
     public Light PointLight => pointLight;
@@ -86,7 +87,10 @@ public class BackroomsFluorescentLight : MonoBehaviour
 
     private void Awake()
     {
-        cullDistanceSqr = cullDistance * cullDistance;
+        float effectiveCull = PlatformUtils.IsMobile
+            ? Mathf.Min(cullDistance, GameSettings.QualityLevel <= 0 ? 15.0f : 18.0f)
+            : cullDistance;
+        cullDistanceSqr = effectiveCull * effectiveCull;
         propertyBlock = new MaterialPropertyBlock();
 
         EnsureProceduralAudioClips();
@@ -222,23 +226,46 @@ public class BackroomsFluorescentLight : MonoBehaviour
             StartCoroutine(BallastStrikeRoutine());
         }
 
-        // Apply realistic micro-tremor (imperceptible 60Hz liminal electrical buzz)
-        float jitter = (Mathf.PerlinNoise(Time.time * 28f, transform.position.x * 3.7f) - 0.5f) * 0.04f;
-        float targetMultiplier = Mathf.Clamp01(currentDimMultiplier + jitter);
-
         // Check monster proximity electromagnetic disruption
+        bool monsterNear = false;
+        float proxSeverity = 0f;
         if (cachedMonsterTransform != null && cachedMonsterTransform.gameObject.activeInHierarchy)
         {
             float monsterDistSq = (cachedMonsterTransform.position - transform.position).sqrMagnitude;
             if (monsterDistSq < 196f) // within 14 meters
             {
+                monsterNear = true;
                 float proxDist = Mathf.Sqrt(monsterDistSq);
-                float proxSeverity = 1f - (proxDist / 14f);
-                float interference = Mathf.PerlinNoise(Time.time * 36f, transform.position.z * 5.1f);
-                if (interference < proxSeverity * 0.65f)
-                {
-                    targetMultiplier *= Random.Range(0.08f, 0.45f);
-                }
+                proxSeverity = 1f - (proxDist / 14f);
+            }
+        }
+
+        // On mobile Performance/Balanced, skip per-frame Perlin shimmer & MaterialPropertyBlock writes for steady Normal panels
+        bool skipSteadyShimmer = PlatformUtils.IsMobile && GameSettings.QualityLevel <= 1 &&
+                                 style == FixtureStyle.Normal && !isStriking && !monsterNear && currentDimMultiplier >= 0.99f;
+        if (skipSteadyShimmer)
+        {
+            if (!wasSteadyLastFrame)
+            {
+                wasSteadyLastFrame = true;
+                if (pointLight != null) pointLight.intensity = baseIntensity;
+                if (humAudioSource != null) humAudioSource.volume = humBaseVolume;
+                SetMeshEmission(1f);
+            }
+            return;
+        }
+        wasSteadyLastFrame = false;
+
+        // Apply realistic micro-tremor (imperceptible 60Hz liminal electrical buzz)
+        float jitter = (Mathf.PerlinNoise(Time.time * 28f, transform.position.x * 3.7f) - 0.5f) * 0.04f;
+        float targetMultiplier = Mathf.Clamp01(currentDimMultiplier + jitter);
+
+        if (monsterNear)
+        {
+            float interference = Mathf.PerlinNoise(Time.time * 36f, transform.position.z * 5.1f);
+            if (interference < proxSeverity * 0.65f)
+            {
+                targetMultiplier *= Random.Range(0.08f, 0.45f);
             }
         }
 

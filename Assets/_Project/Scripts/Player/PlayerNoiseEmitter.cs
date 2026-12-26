@@ -36,8 +36,8 @@ public class PlayerNoiseEmitter : MonoBehaviour
     {
         if (GameOverController.IsGameOver || PauseMenuController.IsPaused) return;
 
-        // Hiding in a vent: the player is crouched silent, no footstep noise
-        if (PlayerVentController.IsInVent)
+        // Hiding in a vent or locker: the player is silent, no footstep noise
+        if (PlayerVentController.IsInVent || PlayerLockerController.IsInLocker)
         {
             stepTimer = 0f;
             return;
@@ -76,10 +76,14 @@ public class PlayerNoiseEmitter : MonoBehaviour
         {
             stepTimer = 0f;
             float radius = isSprinting ? sprintNoiseRadius : walkNoiseRadius;
-            if (FloodedZone.IsPlayerInWater)
+            if (FloodedZone.IsPlayerInWater && FloodedZone.IsPositionInWater(transform.position))
             {
                 // In flooded rooms, water splashing resonates loudly down hallways alerting entities from much farther away
-                radius = isSprinting ? 26f : 8.5f;
+                radius = isSprinting ? 90f : 55f;
+                if (VillainAI.Instance != null)
+                {
+                    VillainAI.Instance.OnWaterSplashHeard(transform.position);
+                }
             }
             EmitNoise(transform.position, radius);
         }

@@ -578,7 +578,7 @@ public class Level94Generator : MonoBehaviour
     void DecorateHouseInterior(GameObject house, Vector3 housePos, Quaternion houseRot)
     {
         Transform interiorGroup = new GameObject("Interior_Decorations").transform;
-        interiorGroup.SetParent(house.transform, true);
+        interiorGroup.SetParent(house.transform, false);
 
         // 1. Bed (Back-left bedroom corner: exact human scale 1.4m x 0.9m x 2.0m)
         Vector3 bedLocal = new Vector3(-1.65f, 0.05f, 3.65f);
@@ -784,6 +784,21 @@ public class Level94Generator : MonoBehaviour
             float distFromCenter = Mathf.Sqrt(x * x + z * z);
             if (distFromCenter < 50f) continue;
 
+            // Avoid overlapping any placed house
+            bool tooCloseToHouse = false;
+            for (int h = 0; h < placedHousePositions.Count; h++)
+            {
+                Vector3 hp = placedHousePositions[h];
+                float dxH = hp.x - x;
+                float dzH = hp.z - z;
+                if (dxH * dxH + dzH * dzH < 18f * 18f)
+                {
+                    tooCloseToHouse = true;
+                    break;
+                }
+            }
+            if (tooCloseToHouse) continue;
+
             float y = SampleHeight(x, z);
             if (y < (hillHeight * 0.60f)) continue;
 
@@ -812,16 +827,33 @@ public class Level94Generator : MonoBehaviour
         Transform group = GetOrCreateGroup("Streetlights");
         float usableRadius = (terrainSize * 0.5f) - 25f;
 
-        for (int i = 0; i < streetlightCount; i++)
+        int spawned = 0;
+        int maxAttempts = streetlightCount * 5;
+        for (int i = 0; i < maxAttempts && spawned < streetlightCount; i++)
         {
             float x = Random.Range(-usableRadius, usableRadius);
             float z = Random.Range(-usableRadius, usableRadius);
+
+            bool tooCloseToHouse = false;
+            for (int h = 0; h < placedHousePositions.Count; h++)
+            {
+                Vector3 hp = placedHousePositions[h];
+                float dxH = hp.x - x;
+                float dzH = hp.z - z;
+                if (dxH * dxH + dzH * dzH < 10f * 10f)
+                {
+                    tooCloseToHouse = true;
+                    break;
+                }
+            }
+            if (tooCloseToHouse) continue;
 
             float y = SampleHeight(x, z);
             Vector3 pos = new Vector3(x, y, z);
             Quaternion rot = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
 
             Instantiate(streetlightPrefab, pos, rot, group);
+            spawned++;
         }
     }
 
@@ -886,8 +918,8 @@ public class Level94Generator : MonoBehaviour
             }
             else
             {
-                // East/West line: runs along Z axis (90 deg yaw), tilts with slope
-                rot = Quaternion.Euler(-slopeAngle, 90f, 0f);
+                // East/West line: runs along Z axis (90 deg yaw), tilts along its length (local Z) with slope
+                rot = Quaternion.Euler(0f, 90f, slopeAngle);
             }
 
             GameObject fence = Instantiate(fencePrefab, pos, rot, parent);

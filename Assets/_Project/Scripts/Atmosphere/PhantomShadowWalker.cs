@@ -10,9 +10,9 @@ using UnityEngine;
 /// </summary>
 public class PhantomShadowWalker : MonoBehaviour
 {
-    private float _speed = 1.35f;
-    private float _lifetime = 4.5f;
-    private float _dissolveDist = 4.2f;
+    private float _speed = 1.5f;
+    private float _lifetime = 9.0f;
+    private float _dissolveDist = 4.8f;
 
     private float _timer;
     private bool _isDissolving;
@@ -35,14 +35,21 @@ public class PhantomShadowWalker : MonoBehaviour
         _speed = speed;
         _lifetime = lifetime;
 
-        // Apply shadow silhouette material to all child renderers
+        // Apply shadow silhouette material to all material slots on all child renderers
         Renderer[] rends = GetComponentsInChildren<Renderer>(true);
         foreach (Renderer r in rends)
         {
             if (r == null) continue;
-            Material instMat = new Material(shadowMaterial);
-            _instancedMaterials.Add(instMat);
-            r.material = instMat;
+            int count = Mathf.Max(1, r.sharedMaterials.Length);
+            Material[] mats = new Material[count];
+            for (int i = 0; i < count; i++)
+            {
+                Material instMat = new Material(shadowMaterial);
+                _instancedMaterials.Add(instMat);
+                mats[i] = instMat;
+            }
+            r.materials = mats;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             _renderers.Add(r);
         }
 
@@ -84,7 +91,7 @@ public class PhantomShadowWalker : MonoBehaviour
             float dist = Vector3.Distance(transform.position, _playerTransform.position);
             if (dist < _dissolveDist)
             {
-                StartDissolve();
+                StartDissolve(approached: true);
                 return;
             }
 
@@ -102,22 +109,26 @@ public class PhantomShadowWalker : MonoBehaviour
 
         if (_timer >= _lifetime)
         {
-            StartDissolve();
+            StartDissolve(approached: false);
         }
     }
 
-    private void StartDissolve()
+    private void StartDissolve(bool approached)
     {
         if (_isDissolving) return;
         _isDissolving = true;
-        StartCoroutine(DissolveRoutine());
+        if (approached)
+        {
+            CameraVHSGlitch.TriggerHallucinationPulse(0.55f);
+        }
+        StartCoroutine(DissolveRoutine(approached));
     }
 
-    private IEnumerator DissolveRoutine()
+    private IEnumerator DissolveRoutine(bool approached)
     {
         PlayDissolveSound(transform.position + Vector3.up * 1.2f);
 
-        float duration = 0.65f;
+        float duration = approached ? 0.35f : 0.65f;
         float elapsed = 0f;
 
         while (elapsed < duration)

@@ -101,59 +101,56 @@
 /* ============================== central modal card ======================== */
 
 .victory-card {
-    width: 600px;
+    width: 520px;
     max-width: 90%;
-    padding: 34px 40px;
-    background-color: var(--card-bg);
+    padding: 32px 38px;
+    background-color: rgba(6, 12, 9, 0.94);
     border-width: 1px;
-    border-color: var(--success-line);
+    border-color: rgba(72, 215, 120, 0.55);
+    border-top-width: 3px;
+    border-top-color: var(--success-bright);
+    border-radius: 6px;
     flex-direction: column;
 }
 
 .victory-heading {
-    font-size: 32px;
+    font-size: 36px;
     letter-spacing: 10px;
     -unity-font-style: bold;
     color: var(--success-bright);
     -unity-text-align: middle-center;
-}
-
-.victory-subheading {
-    margin-top: 6px;
-    margin-bottom: 12px;
-    font-size: 16px;
-    letter-spacing: 4px;
-    color: var(--text-dim);
-    -unity-text-align: middle-center;
+    margin-bottom: 4px;
 }
 
 .victory-divider {
     height: 1px;
     background-color: var(--success-line);
-    margin-top: 10px;
+    margin-top: 14px;
     margin-bottom: 18px;
 }
 
 /* ============================== stats block =============================== */
 
 .victory-stats-box {
-    margin-bottom: 20px;
+    margin-bottom: 18px;
     padding: 14px 18px;
-    background-color: rgba(72, 215, 120, 0.05);
-    border-left-width: 2px;
-    border-left-color: var(--success);
+    background-color: rgba(72, 215, 120, 0.08);
+    border-width: 1px;
+    border-color: rgba(72, 215, 120, 0.28);
+    border-left-width: 3px;
+    border-left-color: var(--success-bright);
+    border-radius: 4px;
     flex-direction: column;
 }
 
 .victory-stat-row {
     flex-direction: row;
     justify-content: space-between;
-    margin-top: 4px;
-    margin-bottom: 4px;
+    align-items: center;
 }
 
 .victory-stat-label {
-    font-size: 17px;
+    font-size: 16px;
     letter-spacing: 3px;
     color: var(--text-dim);
 }
@@ -173,18 +170,21 @@
 
 .victory-button {
     margin-top: 12px;
-    height: 52px;
-    font-size: 21px;
+    height: 54px;
+    font-size: 20px;
     letter-spacing: 6px;
     -unity-font-style: bold;
-    color: var(--text);
-    background-color: rgba(72, 215, 120, 0.08);
+    color: var(--success-bright);
+    background-color: rgba(72, 215, 120, 0.14);
     background-image: none;
-    border-width: 0;
-    border-left-width: 3px;
-    border-left-color: var(--success-dim);
-    -unity-text-align: middle-left;
+    border-width: 1px;
+    border-color: rgba(72, 215, 120, 0.45);
+    border-left-width: 4px;
+    border-left-color: var(--success-bright);
+    border-radius: 4px;
+    -unity-text-align: middle-center;
     padding-left: 20px;
+    padding-right: 20px;
     transition-property: background-color, color, border-left-color;
     transition-duration: 0.12s;
     transition-timing-function: ease-out;

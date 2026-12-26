@@ -121,11 +121,31 @@
 
 .gameover-subheading {
     margin-top: 6px;
-    margin-bottom: 12px;
-    font-size: 16px;
-    letter-spacing: 4px;
+    margin-bottom: 8px;
+    font-size: 14px;
+    letter-spacing: 3px;
     color: var(--text-dim);
     -unity-text-align: middle-center;
+}
+
+.gameover-pulse-line {
+    font-size: 13px;
+    letter-spacing: 2px;
+    color: var(--danger-bright);
+    text-shadow: 0 0 10px rgba(255, 45, 40, 0.85);
+    -unity-text-align: middle-center;
+    margin-top: 2px;
+    margin-bottom: 6px;
+}
+
+.gameover-quote {
+    font-size: 14px;
+    letter-spacing: 2px;
+    -unity-font-style: italic;
+    color: rgba(235, 210, 210, 0.65);
+    -unity-text-align: middle-center;
+    margin-top: 8px;
+    margin-bottom: 12px;
 }
 
 .gameover-divider {
@@ -173,42 +193,47 @@
 /* ============================== action buttons ============================ */
 
 .gameover-button {
-    margin-top: 12px;
-    height: 52px;
-    font-size: 21px;
-    letter-spacing: 6px;
+    margin-top: 10px;
+    height: 48px;
+    font-size: 18px;
+    letter-spacing: 4px;
     -unity-font-style: bold;
     color: var(--text);
-    background-color: rgba(225, 45, 40, 0.08);
+    background-color: rgba(225, 45, 40, 0.12);
     background-image: none;
-    border-width: 0;
-    border-left-width: 3px;
-    border-left-color: var(--danger-dim);
-    -unity-text-align: middle-left;
-    padding-left: 20px;
-    transition-property: background-color, color, border-left-color;
-    transition-duration: 0.12s;
+    border-width: 1px;
+    border-color: rgba(225, 45, 40, 0.35);
+    border-left-width: 4px;
+    border-left-color: var(--danger);
+    -unity-text-align: middle-center;
+    transition-property: background-color, color, border-color, border-left-color;
+    transition-duration: 0.15s;
     transition-timing-function: ease-out;
 }
 
 .gameover-button:hover,
 .gameover-button:focus {
-    background-color: rgba(225, 45, 40, 0.25);
+    background-color: rgba(225, 45, 40, 0.35);
+    border-color: var(--danger-bright);
     border-left-color: var(--danger-bright);
-    color: var(--danger-bright);
+    color: #ffffff;
+    text-shadow: 0 0 12px rgba(255, 45, 40, 0.9);
 }
 
 .gameover-button--secondary {
     color: var(--text-dim);
-    border-left-color: rgba(223, 216, 118, 0.25);
-    background-color: rgba(223, 216, 118, 0.04);
+    border-color: rgba(223, 216, 118, 0.25);
+    border-left-color: var(--accent-dim);
+    background-color: rgba(223, 216, 118, 0.05);
 }
 
 .gameover-button--secondary:hover,
 .gameover-button--secondary:focus {
-    background-color: rgba(223, 216, 118, 0.15);
+    background-color: rgba(223, 216, 118, 0.20);
+    border-color: var(--accent);
     border-left-color: var(--accent);
     color: var(--accent);
+    text-shadow: 0 0 10px rgba(223, 216, 118, 0.8);
 }
 
 .gameover-button--revive {

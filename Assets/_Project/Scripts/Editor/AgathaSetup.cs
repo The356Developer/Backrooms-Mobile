@@ -95,24 +95,53 @@ public static class AgathaSetup
 
         // Walk <-> Jog
         var walkToJog = walkState.AddTransition(jogState);
-        walkToJog.AddCondition(AnimatorConditionMode.Greater, 2.0f, "Speed");
+        walkToJog.AddCondition(AnimatorConditionMode.Greater, 2.15f, "Speed");
         walkToJog.hasExitTime = false;
         walkToJog.duration = 0.2f;
 
         var jogToWalk = jogState.AddTransition(walkState);
-        jogToWalk.AddCondition(AnimatorConditionMode.Less, 1.9f, "Speed");
+        jogToWalk.AddCondition(AnimatorConditionMode.Less, 1.95f, "Speed");
         jogToWalk.hasExitTime = false;
         jogToWalk.duration = 0.2f;
 
-        // Any -> Run (when chasing)
-        var anyToRun = sm.AddAnyStateTransition(runState);
-        anyToRun.AddCondition(AnimatorConditionMode.If, 0, "IsChasing");
-        anyToRun.hasExitTime = false;
-        anyToRun.duration = 0.15f;
+        var jogToIdle = jogState.AddTransition(idleState);
+        jogToIdle.AddCondition(AnimatorConditionMode.Less, 0.15f, "Speed");
+        jogToIdle.hasExitTime = false;
+        jogToIdle.duration = 0.25f;
+
+        // Idle/Walk/Jog -> Run (when chasing and actually moving)
+        var idleToRun = idleState.AddTransition(runState);
+        idleToRun.AddCondition(AnimatorConditionMode.If, 0, "IsChasing");
+        idleToRun.AddCondition(AnimatorConditionMode.Greater, 0.2f, "Speed");
+        idleToRun.hasExitTime = false;
+        idleToRun.duration = 0.2f;
+
+        var walkToRun = walkState.AddTransition(runState);
+        walkToRun.AddCondition(AnimatorConditionMode.If, 0, "IsChasing");
+        walkToRun.hasExitTime = false;
+        walkToRun.duration = 0.2f;
+
+        var jogToRun = jogState.AddTransition(runState);
+        jogToRun.AddCondition(AnimatorConditionMode.If, 0, "IsChasing");
+        jogToRun.hasExitTime = false;
+        jogToRun.duration = 0.2f;
+
+        // Run -> Jog MUST be evaluated before Run -> Walk (higher Speed threshold first)
+        var runToJog = runState.AddTransition(jogState);
+        runToJog.AddCondition(AnimatorConditionMode.IfNot, 0, "IsChasing");
+        runToJog.AddCondition(AnimatorConditionMode.Greater, 2.0f, "Speed");
+        runToJog.hasExitTime = false;
+        runToJog.duration = 0.2f;
+
+        var runToWalk = runState.AddTransition(walkState);
+        runToWalk.AddCondition(AnimatorConditionMode.IfNot, 0, "IsChasing");
+        runToWalk.AddCondition(AnimatorConditionMode.Greater, 0.15f, "Speed");
+        runToWalk.hasExitTime = false;
+        runToWalk.duration = 0.25f;
 
         var runToIdle = runState.AddTransition(idleState);
         runToIdle.AddCondition(AnimatorConditionMode.IfNot, 0, "IsChasing");
-        runToIdle.AddCondition(AnimatorConditionMode.Less, 0.2f, "Speed");
+        runToIdle.AddCondition(AnimatorConditionMode.Less, 0.15f, "Speed");
         runToIdle.hasExitTime = false;
         runToIdle.duration = 0.25f;
 

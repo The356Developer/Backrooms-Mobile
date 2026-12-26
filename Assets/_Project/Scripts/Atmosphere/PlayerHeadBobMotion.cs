@@ -8,6 +8,7 @@ using StarterAssets;
 /// Calibrated to human biomechanical stride cadence (no vibrating camera jitter or machine-gun footsteps).
 /// </summary>
 [DisallowMultipleComponent]
+[DefaultExecutionOrder(50)]
 public class PlayerHeadBobMotion : MonoBehaviour
 {
     [Header("Idle Breathing")]
@@ -44,6 +45,7 @@ public class PlayerHeadBobMotion : MonoBehaviour
     private Vector3 defaultLocalPos = new Vector3(0f, 1.375f, 0f);
     private float cycleProgress = 0f;
     private float currentLandDip = 0f;
+    private float currentRoll = 0f;
     private bool wasGrounded = true;
 
     // Strict timing guard to guarantee realistic footstep cadence (no rapid-fire)
@@ -67,11 +69,12 @@ public class PlayerHeadBobMotion : MonoBehaviour
         defaultLocalPos = transform.localPosition;
         LoadDefaultAudioIfMissing();
 
-        // Prevent duplicate footstep audio: if FirstPersonMotion is present, let it handle footsteps exclusively
-        FirstPersonMotion fpm = GetComponentInParent<FirstPersonMotion>() ?? GetComponent<FirstPersonMotion>() ?? FindAnyObjectByType<FirstPersonMotion>();
-        if (fpm != null && fpm.enableAudio)
+        // Prevent duplicate camera motion/footsteps when FirstPersonMotion (Level 0) is active
+        FirstPersonMotion fpm = GetComponentInParent<FirstPersonMotion>() ?? GetComponent<FirstPersonMotion>();
+        if (fpm != null && fpm.enabled)
         {
             enableFootsteps = false;
+            enabled = false;
         }
     }
 
@@ -95,9 +98,13 @@ public class PlayerHeadBobMotion : MonoBehaviour
         }
     }
 
-    private void Update()
+    private void LateUpdate()
     {
-        if (fpc == null || controller == null) return;
+        if (fpc == null || controller == null || !controller.enabled) return;
+        if (Time.timeScale <= 0f || PauseMenuController.IsPaused || PlayerLockerController.IsInLocker || PlayerVentController.IsInVent) return;
+
+        float dt = Mathf.Min(Time.deltaTime, 0.05f);
+        if (dt <= 0f) return;
 
         bool isGrounded = fpc.Grounded;
         float horizontalSpeed = new Vector3(controller.velocity.x, 0, controller.velocity.z).magnitude;
@@ -118,7 +125,7 @@ public class PlayerHeadBobMotion : MonoBehaviour
         wasGrounded = isGrounded;
 
         // Smoothly spring back from landing dip
-        currentLandDip = Mathf.MoveTowards(currentLandDip, 0f, Time.deltaTime * landingSpringSpeed);
+        currentLandDip = Mathf.MoveTowards(currentLandDip, 0f, dt * landingSpringSpeed);
 
         Vector3 targetOffset = Vector3.zero;
         float targetRoll = 0f;
@@ -142,7 +149,7 @@ public class PlayerHeadBobMotion : MonoBehaviour
 
             // Stride cycle (0 to 2*PI represents 1 full stride = 2 steps)
             float prevCycle = cycleProgress;
-            cycleProgress += Time.deltaTime * freq * speedFactor * Mathf.PI * 2f;
+            cycleProgress += dt * freq * speedFactor * Mathf.PI * 2f;
             if (cycleProgress >= Mathf.PI * 2f)
             {
                 cycleProgress -= Mathf.PI * 2f;
@@ -174,7 +181,7 @@ public class PlayerHeadBobMotion : MonoBehaviour
         else
         {
             // Idle subtle breathing
-            cycleProgress += Time.deltaTime * idleBobFrequency;
+            cycleProgress += dt * idleBobFrequency;
             if (cycleProgress >= Mathf.PI * 2f) cycleProgress -= Mathf.PI * 2f;
 
             float breathY = Mathf.Sin(cycleProgress) * idleBobHeight;
@@ -182,12 +189,10 @@ public class PlayerHeadBobMotion : MonoBehaviour
             targetRoll = 0f;
         }
 
-        // Smooth positional transition (fluid dampening, zero jitter)
-        transform.localPosition = Vector3.Lerp(transform.localPosition, defaultLocalPos + targetOffset, Time.deltaTime * 14f);
-
-        // Apply dynamic head roll while preserving first-person pitch
-        Vector3 curEuler = transform.localEulerAngles;
-        transform.localRotation = Quaternion.Euler(curEuler.x, 0f, targetRoll);
+        // Smooth positional & roll transitions (avoids localEulerAngles gimbal flips)
+        transform.localPosition = Vector3.Lerp(transform.localPosition, defaultLocalPos + targetOffset, dt * 14f);
+        currentRoll = Mathf.Lerp(currentRoll, targetRoll, dt * 10f);
+        transform.localRotation = Quaternion.Euler(fpc.CinemachineTargetPitch, 0f, currentRoll);
     }
 
     private void PlayFootstep(bool sprinting)

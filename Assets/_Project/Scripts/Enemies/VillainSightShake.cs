@@ -42,9 +42,24 @@ public class VillainSightShake : MonoBehaviour
     private VillainAI ai;
     private float currentAmplitude;
     private float currentFrequency;
+    private static float jumpscareTimer;
+    private static float jumpscareDuration;
+    private static float jumpscareAmplitude;
+    private readonly RaycastHit[] _losRaycastBuffer = new RaycastHit[16];
+
+    public static void TriggerJumpscareShake(float amplitude = 4.5f, float duration = 1.15f)
+    {
+        jumpscareAmplitude = Mathf.Max(jumpscareAmplitude, amplitude);
+        jumpscareDuration = Mathf.Max(duration, 0.1f);
+        jumpscareTimer = jumpscareDuration;
+    }
+
+    private float nextResolveTime;
 
     private void Awake()
     {
+        jumpscareTimer = 0f;
+        jumpscareAmplitude = 0f;
         ai = GetComponent<VillainAI>();
         ResolveReferences();
     }
@@ -67,11 +82,32 @@ public class VillainSightShake : MonoBehaviour
         ResolveReferences();
         if (player == null || noise == null) return;
 
-        // If game is over, paused, or player is hidden inside a vent, calm down camera shake
-        if (GameOverController.IsGameOver || VictoryController.IsGameWon || PauseMenuController.IsPaused || PlayerVentController.IsInVent)
+        // If game is over, paused, or player is hidden inside a vent/locker, calm down ambient shake
+        bool isSuppressed = GameOverController.IsGameOver || VictoryController.IsGameWon ||
+                            PauseMenuController.IsPaused || PlayerVentController.IsInVent ||
+                            PlayerLockerController.IsInLocker;
+        if (isSuppressed)
         {
-            currentAmplitude = Mathf.MoveTowards(currentAmplitude, 0f, fadeOut * 2f * Time.deltaTime);
-            noise.AmplitudeGain = currentAmplitude;
+            currentAmplitude = Mathf.MoveTowards(currentAmplitude, 0f, fadeOut * 2f * Time.unscaledDeltaTime);
+            float suppressedAmp = currentAmplitude;
+            float suppressedFreq = currentFrequency;
+
+            // Still allow active jumpscare shake bursts during GameOver (not during pause/victory)
+            if (jumpscareTimer > 0f && !PauseMenuController.IsPaused && !VictoryController.IsGameWon)
+            {
+                jumpscareTimer -= Time.unscaledDeltaTime;
+                float norm = Mathf.Clamp01(jumpscareTimer / Mathf.Max(0.1f, jumpscareDuration));
+                float impulse = jumpscareAmplitude * norm;
+                if (impulse > suppressedAmp)
+                {
+                    suppressedAmp = impulse;
+                    suppressedFreq = Mathf.Max(suppressedFreq, 14f);
+                }
+                if (jumpscareTimer <= 0f) jumpscareAmplitude = 0f;
+            }
+
+            noise.AmplitudeGain = suppressedAmp;
+            noise.FrequencyGain = suppressedFreq;
             return;
         }
 
@@ -112,8 +148,24 @@ public class VillainSightShake : MonoBehaviour
         currentAmplitude = Mathf.MoveTowards(currentAmplitude, targetAmplitude, speed * Time.deltaTime);
         currentFrequency = Mathf.MoveTowards(currentFrequency, targetFrequency, speed * Time.deltaTime);
 
-        noise.AmplitudeGain = currentAmplitude;
-        noise.FrequencyGain = currentFrequency;
+        float finalAmplitude = currentAmplitude;
+        float finalFrequency = currentFrequency;
+
+        if (jumpscareTimer > 0f)
+        {
+            jumpscareTimer -= Time.deltaTime;
+            float norm = Mathf.Clamp01(jumpscareTimer / Mathf.Max(0.1f, jumpscareDuration));
+            float impulse = jumpscareAmplitude * norm;
+            if (impulse > finalAmplitude)
+            {
+                finalAmplitude = impulse;
+                finalFrequency = Mathf.Max(finalFrequency, 14f);
+            }
+            if (jumpscareTimer <= 0f) jumpscareAmplitude = 0f;
+        }
+
+        noise.AmplitudeGain = finalAmplitude;
+        noise.FrequencyGain = finalFrequency;
     }
 
     private void ResolveReferences()
@@ -126,8 +178,9 @@ public class VillainSightShake : MonoBehaviour
             if (pGo != null) player = pGo.transform;
         }
 
-        if (noise == null)
+        if (noise == null && Time.unscaledTime >= nextResolveTime)
         {
+            nextResolveTime = Time.unscaledTime + 1.0f;
             noise = FindAnyObjectByType<CinemachineBasicMultiChannelPerlin>();
         }
     }
@@ -138,23 +191,44 @@ public class VillainSightShake : MonoBehaviour
         if (player == null) return false;
 
         Vector3 eye = transform.position + Vector3.up * eyeHeight;
-        Vector3 aim = player.position + Vector3.up * playerAimHeight;
-        Vector3 toPlayer = aim - eye;
-        dist = toPlayer.magnitude;
+        Vector3 playerPos = player.position;
+        dist = Vector3.Distance(transform.position, playerPos);
 
         if (dist > sightRange) return false;
 
-        Vector3 flat = new Vector3(toPlayer.x, 0f, toPlayer.z);
-        if (Vector3.Angle(transform.forward, flat) > viewAngle * 0.5f) return false;
+        Vector3 toPlayerFlat = new Vector3(playerPos.x - transform.position.x, 0f, playerPos.z - transform.position.z);
+        if (toPlayerFlat.sqrMagnitude > 0.01f && Vector3.Angle(transform.forward, toPlayerFlat) > viewAngle * 0.5f) return false;
 
-        // Check line of sight (skip own colliders)
-        RaycastHit[] hits = Physics.RaycastAll(eye, toPlayer.normalized, dist, ~0, QueryTriggerInteraction.Ignore);
-        Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
-
-        foreach (RaycastHit h in hits)
+        // Check line of sight at head and chest
+        Vector3[] checkTargets = new Vector3[]
         {
-            if (h.transform.IsChildOf(transform)) continue;
-            return h.transform == player || h.transform.IsChildOf(player);
+            playerPos + Vector3.up * 1.55f,
+            playerPos + Vector3.up * playerAimHeight
+        };
+
+        for (int i = 0; i < checkTargets.Length; i++)
+        {
+            Vector3 aim = checkTargets[i];
+            Vector3 toTarget = aim - eye;
+            float targetDist = toTarget.magnitude;
+            if (targetDist <= 0.05f) return true;
+
+            int hitCount = Physics.RaycastNonAlloc(eye + toTarget.normalized * 0.35f, toTarget.normalized, _losRaycastBuffer, targetDist - 0.40f, ~0, QueryTriggerInteraction.Ignore);
+            bool blocked = false;
+
+            for (int h = 0; h < hitCount; h++)
+            {
+                Transform hitT = _losRaycastBuffer[h].transform;
+                if (hitT == null) continue;
+                if (hitT == transform || hitT.IsChildOf(transform)) continue;
+                if (hitT == player || hitT.IsChildOf(player)) continue;
+                if (hitT.name.StartsWith("Chalk_")) continue;
+
+                blocked = true;
+                break;
+            }
+
+            if (!blocked) return true;
         }
 
         return false;

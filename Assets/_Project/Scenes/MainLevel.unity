@@ -1785,8 +1785,8 @@ MonoBehaviour:
   lightPrefabChance: 0.3
   panelLights: 1
   maxPanelLights: 20
-  panelLightIntensity: 1.15
-  panelLightRange: 5.5
+  panelLightIntensity: 2.4
+  panelLightRange: 10
   panelLightColor: {r: 1, g: 0.96, b: 0.84, a: 1}
   panelFlickerChance: 0.08
   decorationPrefabs:

@@ -43,6 +43,7 @@ public class Flashlight : MonoBehaviour
     public bool IsOn => isOn;
 
     private Transform parentCam;
+    private CharacterController cachedPlayerCC;
     private Quaternion lastTargetRot;
     private float swayTimer;
     private AudioSource audioSource;
@@ -156,8 +157,8 @@ public class Flashlight : MonoBehaviour
         transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, dt * rotationLagSpeed);
 
         // 2. Forearm sway while moving
-        CharacterController cc = parentCam.GetComponentInParent<CharacterController>();
-        float moveSpeed = (cc != null) ? new Vector2(cc.velocity.x, cc.velocity.z).magnitude : 0f;
+        if (cachedPlayerCC == null) cachedPlayerCC = parentCam.GetComponentInParent<CharacterController>();
+        float moveSpeed = (cachedPlayerCC != null) ? new Vector2(cachedPlayerCC.velocity.x, cachedPlayerCC.velocity.z).magnitude : 0f;
 
         if (moveSpeed > 0.15f)
         {

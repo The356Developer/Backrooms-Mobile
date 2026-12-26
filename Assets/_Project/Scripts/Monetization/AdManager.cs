@@ -4,24 +4,29 @@ using UnityEngine;
 using UnityEngine.UIElements;
 #if GOOGLE_MOBILE_ADS
 using GoogleMobileAds.Api;
+using GoogleMobileAds.Ump.Api;
 #endif
 
 /// <summary>
 /// Centralized monetization and ad orchestrator for Backrooms No Exit.
 /// Handles Google Mobile Ads (AdMob) Rewarded Ads (Revives) and Interstitial Ads,
-/// with intelligent frequency capping, death-pacing, and an analog-horror
-/// CRT in-game/in-editor simulator when SDK is not present or in test mode.
+/// with UMP consent, main-thread event dispatching, exponential backoff retries,
+/// intelligent frequency capping, and an Editor-only CRT ad simulator.
 /// </summary>
 public class AdManager : MonoBehaviour
 {
     public static AdManager Instance { get; private set; }
 
+    // Official Google AdMob Android Test Ad Unit IDs (used in Editor / Development Builds)
+    const string AndroidTestRewardedId = "ca-app-pub-3940256099942544/5224354917";
+    const string AndroidTestInterstitialId = "ca-app-pub-3940256099942544/1033173712";
+
 #pragma warning disable CS0414
-    [Header("AdMob Configuration (Android)")]
+    [Header("AdMob Configuration (Android Production)")]
     [Tooltip("Official AdMob App ID for Android.")]
     [SerializeField] string adMobAppId = "ca-app-pub-6774620515484669~7634094699";
     [Tooltip("Official AdMob Rewarded Ad Unit ID (Revive).")]
-    [SerializeField] string rewardedAdUnitId = "ca-app-pub-6774620515484669/4588421116";
+    [SerializeField] string rewardedAdUnitId = "ca-app-pub-6774620515484669/9222395533";
     [Tooltip("Official AdMob Interstitial Ad Unit ID (Death Screens).")]
     [SerializeField] string interstitialAdUnitId = "ca-app-pub-6774620515484669/9497132864";
 #pragma warning restore CS0414
@@ -36,10 +41,10 @@ public class AdManager : MonoBehaviour
     [Tooltip("Maximum revives permitted per level run to maintain horror tension.")]
     [SerializeField] int maxRevivesPerRun = 1;
 
-    [Header("Simulation & Testing")]
-    [Tooltip("If true or when SDK is missing, shows an analog-horror CRT ad simulation popup.")]
+    [Header("Simulation & Testing (Editor Only)")]
+    [Tooltip("If true in the Unity Editor, shows an analog-horror CRT ad simulation popup.")]
     [SerializeField] bool enableEditorSimulation = true;
-    [Tooltip("Duration in seconds for simulated ads.")]
+    [Tooltip("Duration in seconds for simulated ads in the Editor.")]
     [SerializeField] float simulationDuration = 2.4f;
 
     // Runtime tracking
@@ -47,8 +52,9 @@ public class AdManager : MonoBehaviour
     int revivesUsedThisRun = 0;
     float lastInterstitialTimestamp = -999f;
     float lastRunSurvivalTime = 0f;
+    bool isShowingAd = false;
 
-    // Simulation UI elements
+    // Simulation UI elements (Editor only)
     UIDocument simDocument;
     VisualElement simBackdrop;
     Label simTitleLabel;
@@ -60,7 +66,17 @@ public class AdManager : MonoBehaviour
 #if GOOGLE_MOBILE_ADS
     RewardedAd rewardedAd;
     InterstitialAd interstitialAd;
+    bool gmaInitStarted = false;
     bool isGmaInitialized = false;
+    bool isLoadingRewarded = false;
+    bool isLoadingInterstitial = false;
+    int rewardedRetryAttempt = 0;
+    int interstitialRetryAttempt = 0;
+    Coroutine rewardedRetryRoutine;
+    Coroutine interstitialRetryRoutine;
+
+    string ActiveRewardedId => (Debug.isDebugBuild || Application.isEditor) ? AndroidTestRewardedId : rewardedAdUnitId;
+    string ActiveInterstitialId => (Debug.isDebugBuild || Application.isEditor) ? AndroidTestInterstitialId : interstitialAdUnitId;
 #endif
 
     /// <summary>
@@ -68,7 +84,7 @@ public class AdManager : MonoBehaviour
     /// </summary>
     public bool CanShowRevive => revivesUsedThisRun < maxRevivesPerRun;
 
-    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void AutoInitialize()
     {
         if (Instance == null)
@@ -90,13 +106,60 @@ public class AdManager : MonoBehaviour
         Instance = this;
         DontDestroyOnLoad(gameObject);
 
-        BuildSimulationUI();
+        if (Application.isEditor)
+        {
+            BuildSimulationUI();
+        }
+
         InitializeAds();
+    }
+
+    void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
+#if GOOGLE_MOBILE_ADS
+        rewardedAd?.Destroy();
+        interstitialAd?.Destroy();
+#endif
     }
 
     void InitializeAds()
     {
 #if GOOGLE_MOBILE_ADS
+        // Ensure all AdMob & UMP callbacks execute safely on the Unity main thread
+        MobileAds.RaiseAdEventsOnUnityMainThread = true;
+
+        Debug.Log($"[AdManager] Starting UMP consent check (DebugBuild={Debug.isDebugBuild})...");
+        var consentRequest = new ConsentRequestParameters();
+        ConsentInformation.Update(consentRequest, updateError =>
+        {
+            if (updateError != null)
+            {
+                Debug.LogWarning("[AdManager] UMP consent update failed: " + updateError.Message);
+                StartMobileAdsSdk();
+                return;
+            }
+
+            ConsentForm.LoadAndShowConsentFormIfRequired(formError =>
+            {
+                if (formError != null)
+                {
+                    Debug.LogWarning("[AdManager] UMP consent form error: " + formError.Message);
+                }
+                StartMobileAdsSdk();
+            });
+        });
+#else
+        Debug.Log("[AdManager] GOOGLE_MOBILE_ADS symbol not defined; running without AdMob SDK.");
+#endif
+    }
+
+#if GOOGLE_MOBILE_ADS
+    void StartMobileAdsSdk()
+    {
+        if (gmaInitStarted) return;
+        gmaInitStarted = true;
+
         Debug.Log("[AdManager] Initializing Google Mobile Ads SDK...");
         MobileAds.Initialize(initStatus =>
         {
@@ -105,10 +168,8 @@ public class AdManager : MonoBehaviour
             LoadRewardedAd();
             LoadInterstitialAd();
         });
-#else
-        Debug.Log("[AdManager] Running in Simulation Mode (Google Mobile Ads package not imported or GOOGLE_MOBILE_ADS symbol not set).");
-#endif
     }
+#endif
 
     // =========================================================================
     // PUBLIC INTERFACE: REWARDED (REVIVE)
@@ -119,6 +180,12 @@ public class AdManager : MonoBehaviour
     /// </summary>
     public void ShowRewardedRevive(Action onReward, Action onFailedOrSkipped = null)
     {
+        if (isShowingAd)
+        {
+            Debug.LogWarning("[AdManager] Ad is already being presented.");
+            return;
+        }
+
         if (!CanShowRevive)
         {
             Debug.LogWarning("[AdManager] Maximum revives reached for this run.");
@@ -129,33 +196,84 @@ public class AdManager : MonoBehaviour
 #if GOOGLE_MOBILE_ADS
         if (isGmaInitialized && rewardedAd != null && rewardedAd.CanShowAd())
         {
-            rewardedAd.Show(reward =>
+            RewardedAd adToShow = rewardedAd;
+            rewardedAd = null; // Consume reference immediately so it cannot be double-shown
+            isShowingAd = true;
+
+            bool earnedReward = false;
+            bool finished = false;
+
+            adToShow.OnAdFullScreenContentClosed += () =>
             {
-                revivesUsedThisRun++;
-                Debug.Log($"[AdManager] Rewarded ad completed. Revives used: {revivesUsedThisRun}");
-                onReward?.Invoke();
+                if (finished) return;
+                finished = true;
+                isShowingAd = false;
+
+                if (earnedReward)
+                {
+                    revivesUsedThisRun++;
+                    Debug.Log($"[AdManager] Rewarded ad closed with reward. Revives used: {revivesUsedThisRun}");
+                    onReward?.Invoke();
+                }
+                else
+                {
+                    Debug.Log("[AdManager] Rewarded ad closed without earning reward.");
+                    onFailedOrSkipped?.Invoke();
+                }
+
+                adToShow.Destroy();
                 LoadRewardedAd(); // Preload next
+            };
+
+            adToShow.OnAdFullScreenContentFailed += error =>
+            {
+                if (finished) return;
+                finished = true;
+                isShowingAd = false;
+
+                Debug.LogWarning("[AdManager] Rewarded ad failed to show: " + error);
+                onFailedOrSkipped?.Invoke();
+
+                adToShow.Destroy();
+                LoadRewardedAd();
+            };
+
+            adToShow.Show(reward =>
+            {
+                earnedReward = true;
+                Debug.Log("[AdManager] Reward earned; waiting for ad close to resume gameplay.");
             });
             return;
         }
+        else if (isGmaInitialized && rewardedAd == null && !isLoadingRewarded)
+        {
+            // Trigger an immediate reload for subsequent attempts
+            LoadRewardedAd();
+        }
 #endif
 
-        if (enableEditorSimulation || Application.isEditor)
+        if (Application.isEditor && enableEditorSimulation)
         {
+            isShowingAd = true;
             StartCoroutine(RunSimulationRoutine(
                 title: "RECOVERING SIGNAL // EMERGENCY BROADCAST TRANSMISSION",
                 isRewarded: true,
                 onSuccess: () =>
                 {
+                    isShowingAd = false;
                     revivesUsedThisRun++;
                     onReward?.Invoke();
                 },
-                onFailed: onFailedOrSkipped
+                onFailed: () =>
+                {
+                    isShowingAd = false;
+                    onFailedOrSkipped?.Invoke();
+                }
             ));
         }
         else
         {
-            Debug.LogWarning("[AdManager] Rewarded ad not ready and simulation disabled.");
+            Debug.LogWarning("[AdManager] Rewarded ad not ready yet.");
             onFailedOrSkipped?.Invoke();
         }
     }
@@ -166,11 +284,16 @@ public class AdManager : MonoBehaviour
 
     /// <summary>
     /// Evaluates frequency capping, survival duration, and death counter.
-    /// If eligible, shows an interstitial and invokes onComplete when closed.
-    /// If not eligible, immediately invokes onComplete.
+    /// If eligible and an ad is ready, shows an interstitial and invokes onComplete when closed.
+    /// Otherwise immediately invokes onComplete.
     /// </summary>
     public void TryShowInterstitial(Action onComplete)
     {
+        if (isShowingAd)
+        {
+            return;
+        }
+
         deathCounter++;
         float timeSinceLastAd = Time.unscaledTime - lastInterstitialTimestamp;
 
@@ -186,34 +309,61 @@ public class AdManager : MonoBehaviour
             return;
         }
 
-        lastInterstitialTimestamp = Time.unscaledTime;
-
 #if GOOGLE_MOBILE_ADS
         if (isGmaInitialized && interstitialAd != null && interstitialAd.CanShowAd())
         {
-            interstitialAd.OnAdFullScreenContentClosed += () =>
+            InterstitialAd adToShow = interstitialAd;
+            interstitialAd = null;
+            isShowingAd = true;
+            lastInterstitialTimestamp = Time.unscaledTime;
+
+            bool finished = false;
+            adToShow.OnAdFullScreenContentClosed += () =>
             {
+                if (finished) return;
+                finished = true;
+                isShowingAd = false;
                 onComplete?.Invoke();
+                adToShow.Destroy();
                 LoadInterstitialAd(); // Preload next
             };
-            interstitialAd.OnAdFullScreenContentFailed += (err) =>
+            adToShow.OnAdFullScreenContentFailed += err =>
             {
+                if (finished) return;
+                finished = true;
+                isShowingAd = false;
                 Debug.LogWarning("[AdManager] Interstitial failed to show: " + err);
                 onComplete?.Invoke();
+                adToShow.Destroy();
                 LoadInterstitialAd();
             };
-            interstitialAd.Show();
+
+            adToShow.Show();
             return;
+        }
+        else if (isGmaInitialized && interstitialAd == null && !isLoadingInterstitial)
+        {
+            LoadInterstitialAd();
         }
 #endif
 
-        if (enableEditorSimulation || Application.isEditor)
+        if (Application.isEditor && enableEditorSimulation)
         {
+            isShowingAd = true;
+            lastInterstitialTimestamp = Time.unscaledTime;
             StartCoroutine(RunSimulationRoutine(
                 title: "TRANSMISSION INTERRUPTION // INTERSTITIAL BROADCAST",
                 isRewarded: false,
-                onSuccess: onComplete,
-                onFailed: onComplete
+                onSuccess: () =>
+                {
+                    isShowingAd = false;
+                    onComplete?.Invoke();
+                },
+                onFailed: () =>
+                {
+                    isShowingAd = false;
+                    onComplete?.Invoke();
+                }
             ));
         }
         else
@@ -240,12 +390,15 @@ public class AdManager : MonoBehaviour
     }
 
     // =========================================================================
-    // SDK AD LOADING (ADMOB)
+    // SDK AD LOADING (ADMOB) WITH EXPONENTIAL BACKOFF RETRIES
     // =========================================================================
 
 #if GOOGLE_MOBILE_ADS
     void LoadRewardedAd()
     {
+        if (!isGmaInitialized || isLoadingRewarded) return;
+        isLoadingRewarded = true;
+
         if (rewardedAd != null)
         {
             rewardedAd.Destroy();
@@ -253,20 +406,39 @@ public class AdManager : MonoBehaviour
         }
 
         var adRequest = new AdRequest();
-        RewardedAd.Load(rewardedAdUnitId, adRequest, (ad, error) =>
+        RewardedAd.Load(ActiveRewardedId, adRequest, (ad, error) =>
         {
+            isLoadingRewarded = false;
             if (error != null || ad == null)
             {
                 Debug.LogWarning("[AdManager] Failed to load Rewarded Ad: " + error);
+                ScheduleRewardedRetry();
                 return;
             }
+
+            rewardedRetryAttempt = 0;
             rewardedAd = ad;
             Debug.Log("[AdManager] Rewarded Ad successfully loaded.");
         });
     }
 
+    void ScheduleRewardedRetry()
+    {
+        if (rewardedRetryRoutine != null) StopCoroutine(rewardedRetryRoutine);
+        float delay = Mathf.Min(60f, 5f * Mathf.Pow(2f, rewardedRetryAttempt));
+        rewardedRetryAttempt = Mathf.Min(rewardedRetryAttempt + 1, 4);
+        rewardedRetryRoutine = StartCoroutine(RetryAfterDelay(delay, () =>
+        {
+            rewardedRetryRoutine = null;
+            LoadRewardedAd();
+        }));
+    }
+
     void LoadInterstitialAd()
     {
+        if (!isGmaInitialized || isLoadingInterstitial) return;
+        isLoadingInterstitial = true;
+
         if (interstitialAd != null)
         {
             interstitialAd.Destroy();
@@ -274,34 +446,60 @@ public class AdManager : MonoBehaviour
         }
 
         var adRequest = new AdRequest();
-        InterstitialAd.Load(interstitialAdUnitId, adRequest, (ad, error) =>
+        InterstitialAd.Load(ActiveInterstitialId, adRequest, (ad, error) =>
         {
+            isLoadingInterstitial = false;
             if (error != null || ad == null)
             {
                 Debug.LogWarning("[AdManager] Failed to load Interstitial Ad: " + error);
+                ScheduleInterstitialRetry();
                 return;
             }
+
+            interstitialRetryAttempt = 0;
             interstitialAd = ad;
             Debug.Log("[AdManager] Interstitial Ad successfully loaded.");
         });
     }
+
+    void ScheduleInterstitialRetry()
+    {
+        if (interstitialRetryRoutine != null) StopCoroutine(interstitialRetryRoutine);
+        float delay = Mathf.Min(60f, 5f * Mathf.Pow(2f, interstitialRetryAttempt));
+        interstitialRetryAttempt = Mathf.Min(interstitialRetryAttempt + 1, 4);
+        interstitialRetryRoutine = StartCoroutine(RetryAfterDelay(delay, () =>
+        {
+            interstitialRetryRoutine = null;
+            LoadInterstitialAd();
+        }));
+    }
+
+    IEnumerator RetryAfterDelay(float seconds, Action onRetry)
+    {
+        yield return new WaitForSecondsRealtime(seconds);
+        onRetry?.Invoke();
+    }
 #endif
 
     // =========================================================================
-    // ANALOG HORROR CRT IN-GAME SIMULATION (EDITOR & FALLBACK)
+    // ANALOG HORROR CRT IN-GAME SIMULATION (EDITOR ONLY)
     // =========================================================================
 
     void BuildSimulationUI()
     {
         simDocument = gameObject.AddComponent<UIDocument>();
         simDocument.panelSettings = Resources.Load<PanelSettings>("MenuPanelSettings");
+        simDocument.sortingOrder = 200;
 
         VisualElement root = simDocument.rootVisualElement;
+        if (root == null) return;
+
         root.style.position = Position.Absolute;
         root.style.left = 0;
         root.style.right = 0;
         root.style.top = 0;
         root.style.bottom = 0;
+        root.pickingMode = PickingMode.Ignore;
 
         simBackdrop = new VisualElement();
         simBackdrop.style.position = Position.Absolute;
@@ -384,10 +582,9 @@ public class AdManager : MonoBehaviour
             simBackdrop.style.display = DisplayStyle.None;
         }
 
-        if (success) pendingRewardAction?.Invoke();
-        else pendingCompleteAction?.Invoke();
-
+        Action callback = success ? pendingRewardAction : pendingCompleteAction;
         pendingRewardAction = null;
         pendingCompleteAction = null;
+        callback?.Invoke();
     }
 }

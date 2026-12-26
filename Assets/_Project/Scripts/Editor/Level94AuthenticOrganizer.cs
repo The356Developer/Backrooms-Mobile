@@ -275,8 +275,10 @@ public static class Level94AuthenticOrganizer
             dnc.nightSkyTint = Color.black;
             dnc.nightGroundColor = Color.black;
             dnc.nightFogColor = Color.black;
-            dnc.nightFogStart = 0.5f;
-            dnc.nightFogEnd = 8.0f; // Impenetrable pitch black beyond 8m
+            dnc.nightFogStart = 0.0f;
+            dnc.nightFogEnd = 1.0f; // Impenetrable pitch black beyond 1m
+            dnc.indoorFogStart = 3.5f;
+            dnc.indoorFogEnd = 22.0f;
             dnc.dayDuration = 60.0f;
             dnc.nightDuration = 120.0f;
             EditorUtility.SetDirty(dnc);
@@ -332,35 +334,79 @@ public static class Level94AuthenticOrganizer
             }
         }
 
-        // Set door leaf BoxColliders to trigger
+        // Door leaf BoxColliders must remain solid (isTrigger = false) so the closed door blocks player passage!
         foreach (var bc in house.GetComponentsInChildren<BoxCollider>(true))
         {
             string n = bc.gameObject.name.ToLower();
-            if (n.Contains("door"))
+            if (n.Contains("door") && !n.Contains("frame"))
             {
-                bc.isTrigger = true;
+                bc.isTrigger = false;
             }
         }
     }
 
     private static void EnsureHouseColliders(GameObject house)
     {
-        // Add solid MeshColliders to the house body walls and roof so player cannot walk through walls
-        Transform body = house.transform.Find("Retopo_Object_7");
-        if (body != null)
+        // Destroy duplicate Retopo_Object_4.001 if present
+        Transform dup4 = house.transform.Find("Retopo_Object_4.001");
+        if (dup4 != null) Undo.DestroyObjectImmediate(dup4.gameObject);
+
+        // Add solid MeshColliders to the house body walls, roof, and frame
+        string[] meshNames = { "Retopo_Object_4", "Retopo_Object_7.001", "Retopo_Door Frame" };
+        foreach (var mName in meshNames)
         {
-            var mc = body.GetComponent<MeshCollider>();
-            if (mc == null) mc = Undo.AddComponent<MeshCollider>(body.gameObject);
-            mc.sharedMesh = body.GetComponent<MeshFilter>()?.sharedMesh;
+            Transform t = house.transform.Find(mName);
+            if (t != null)
+            {
+                var mc = t.GetComponent<MeshCollider>();
+                if (mc == null) mc = Undo.AddComponent<MeshCollider>(t.gameObject);
+                mc.sharedMesh = t.GetComponent<MeshFilter>()?.sharedMesh;
+
+                Transform gable = t.Find("House_Gable_Walls");
+                if (gable != null)
+                {
+                    var gmc = gable.GetComponent<MeshCollider>();
+                    if (gmc == null) gmc = Undo.AddComponent<MeshCollider>(gable.gameObject);
+                    gmc.sharedMesh = gable.GetComponent<MeshFilter>()?.sharedMesh;
+                }
+            }
         }
 
-        Transform roof = house.transform.Find("Retopo_Object_4");
-        if (roof != null)
+        // Add volumetric BoxColliders to prevent player/monsters from passing through walls from inside
+        EnsureHouseWallColliders(house);
+    }
+
+    private static void EnsureHouseWallColliders(GameObject house)
+    {
+        Transform existing = house.transform.Find("House_Wall_Colliders");
+        if (existing != null) Undo.DestroyObjectImmediate(existing.gameObject);
+
+        GameObject wallContainer = new GameObject("House_Wall_Colliders");
+        wallContainer.transform.SetParent(house.transform, false);
+        wallContainer.transform.localPosition = Vector3.zero;
+        wallContainer.transform.localRotation = Quaternion.identity;
+        wallContainer.transform.localScale = Vector3.one;
+
+        void AddWall(string name, Vector3 center, Vector3 size)
         {
-            var mc = roof.GetComponent<MeshCollider>();
-            if (mc == null) mc = Undo.AddComponent<MeshCollider>(roof.gameObject);
-            mc.sharedMesh = roof.GetComponent<MeshFilter>()?.sharedMesh;
+            GameObject boxGo = new GameObject(name);
+            boxGo.transform.SetParent(wallContainer.transform, false);
+            boxGo.transform.localPosition = center;
+            boxGo.transform.localRotation = Quaternion.identity;
+            boxGo.transform.localScale = Vector3.one;
+            BoxCollider col = boxGo.AddComponent<BoxCollider>();
+            col.size = size;
         }
+
+        AddWall("Wall_Left", new Vector3(-2.55f, 2.30f, -2.55f), new Vector3(0.30f, 4.60f, 5.20f));
+        AddWall("Wall_Right", new Vector3(2.55f, 2.30f, -2.55f), new Vector3(0.30f, 4.60f, 5.20f));
+        AddWall("Wall_Back", new Vector3(0.00f, 2.30f, -5.10f), new Vector3(5.20f, 4.60f, 0.30f));
+        AddWall("Wall_Front_Left", new Vector3(-1.50f, 2.30f, 0.00f), new Vector3(2.10f, 4.60f, 0.30f));
+        AddWall("Wall_Front_Right", new Vector3(1.50f, 2.30f, 0.00f), new Vector3(2.10f, 4.60f, 0.30f));
+        AddWall("Wall_Front_Header", new Vector3(0.00f, 3.40f, 0.00f), new Vector3(1.00f, 2.40f, 0.30f));
+        AddWall("Ceiling", new Vector3(0.00f, 4.60f, -2.55f), new Vector3(5.20f, 0.30f, 5.20f));
+
+        Undo.RegisterCreatedObjectUndo(wallContainer, "Create House_Wall_Colliders");
     }
 
     private static void CleanSceneOrphans()
@@ -438,12 +484,79 @@ public static class Level94AuthenticOrganizer
         Transform oldLocker = house.Find("LockerHideSpot");
         if (oldLocker != null) Undo.DestroyObjectImmediate(oldLocker.gameObject);
 
-        // Place locker against back wall on the right side facing into the room
-        Vector3 worldPos = house.TransformPoint(new Vector3(1.8f, 0.08f, -4.4f));
-        Vector3 worldForward = house.TransformDirection(Vector3.forward);
+        // Place locker against left wall facing +X into the room
+        Vector3 worldPos = house.TransformPoint(new Vector3(-2.10f, 0.08f, -1.05f));
+        Vector3 worldForward = house.TransformDirection(Vector3.right);
 
         LockerHideSpot locker = LockerHideSpot.Create(house, worldPos, worldForward);
         Undo.RegisterCreatedObjectUndo(locker.gameObject, "Add House Locker");
+
+        // Ensure porch steps and thresholds allow smooth entrance and exit without height traps
+        ConfigurePorchSteps(house);
+    }
+
+    private static void ConfigurePorchSteps(Transform house)
+    {
+        Transform extDetails = house.Find("House_Exterior_Details");
+        if (extDetails == null) return;
+
+        // 1. Center main porch landing directly in front of door (X = 0.07m)
+        Transform porchStep = extDetails.Find("Porch_Step");
+        if (porchStep != null)
+        {
+            porchStep.localPosition = new Vector3(0.07f, 0.03f, 0.85f);
+            porchStep.localScale = new Vector3(1.80f, 0.12f, 1.40f);
+        }
+
+        // 2. Center welcome mat right at doorway threshold
+        Transform welcomeMat = extDetails.Find("Welcome_Mat");
+        if (welcomeMat != null)
+        {
+            welcomeMat.localPosition = new Vector3(0.07f, 0.095f, 0.45f);
+            welcomeMat.localScale = new Vector3(0.90f, 0.015f, 0.60f);
+        }
+
+        // 3. Check ground height in front of porch landing
+        Vector3 frontWorld = house.TransformPoint(new Vector3(0.07f, 0f, 1.6f));
+        float groundY = frontWorld.y;
+        if (Physics.Raycast(new Ray(new Vector3(frontWorld.x, 80f, frontWorld.z), Vector3.down), out RaycastHit gHit, 150f))
+        {
+            groundY = gHit.point.y;
+        }
+
+        float porchTopWorldY = porchStep != null ? porchStep.GetComponent<Renderer>().bounds.max.y : house.position.y + 0.10f;
+        float drop = porchTopWorldY - groundY;
+
+        Transform lowerStep = extDetails.Find("Porch_LowerStep");
+        if (drop > 0.15f)
+        {
+            if (lowerStep == null && porchStep != null)
+            {
+                GameObject stepGo = new GameObject("Porch_LowerStep");
+                stepGo.transform.SetParent(extDetails, false);
+                lowerStep = stepGo.transform;
+                var mf = stepGo.AddComponent<MeshFilter>();
+                mf.sharedMesh = porchStep.GetComponent<MeshFilter>()?.sharedMesh;
+                var mr = stepGo.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = porchStep.GetComponent<MeshRenderer>()?.sharedMaterial;
+                stepGo.AddComponent<BoxCollider>();
+                Undo.RegisterCreatedObjectUndo(stepGo, "Create Porch_LowerStep");
+            }
+
+            if (lowerStep != null)
+            {
+                float midY = (porchTopWorldY + groundY) * 0.5f;
+                float localMidY = house.InverseTransformPoint(new Vector3(0, midY, 0)).y;
+                float stepHeight = Mathf.Max(0.12f, drop * 0.6f);
+
+                lowerStep.localPosition = new Vector3(0.07f, localMidY, 1.65f);
+                lowerStep.localScale = new Vector3(1.80f, stepHeight, 0.70f);
+            }
+        }
+        else
+        {
+            if (lowerStep != null) Undo.DestroyObjectImmediate(lowerStep.gameObject);
+        }
     }
 
     private static GameObject GetOrCreateGroup(string name)

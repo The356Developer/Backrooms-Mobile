@@ -82,6 +82,8 @@ public class SmilyHoundAI : MonoBehaviour
     private float stateTimer;
     private float waitTimer;
     private float wanderTimeoutTimer;
+    private float bacteriaSeparationCooldown;
+    private float reviveCalmTimer;
     private NavMeshPath testPath;
 
     private Vector3 lastHeardNoisePos;
@@ -93,19 +95,21 @@ public class SmilyHoundAI : MonoBehaviour
     private float wanderGrowlTimer = 6f;
 
     private Coroutine pounceRoutine;
+    private readonly RaycastHit[] raycastHitBuffer = new RaycastHit[16];
 
     private void Awake()
     {
         Instance = this;
 
         // Enforce fair stealth & territory defaults calibrated for Inside the Backrooms quadruped
-        viewDistance = 9f;
-        viewDistanceFlashlight = 22f;
-        scentRadius = 4.2f;
-        hearingRadius = 22f;
+        viewDistance = 14f;
+        viewDistanceFlashlight = 24f;
+        scentRadius = 4.5f;
+        hearingRadius = 24f;
         pounceDistance = 2.4f;
         catchDistance = 1.35f;
         eyeHeight = 0.70f;
+        viewAngle = 115f;
 
         agent = GetComponent<NavMeshAgent>();
         if (agent != null)
@@ -164,6 +168,7 @@ public class SmilyHoundAI : MonoBehaviour
 
     private void OnEnable()
     {
+        if (Instance == null) Instance = this;
         PlayerNoiseEmitter.OnNoiseEmitted += HandleNoiseHeard;
     }
 
@@ -221,6 +226,14 @@ public class SmilyHoundAI : MonoBehaviour
         if (PauseMenuController.IsPaused || GameOverController.IsGameOver || VictoryController.IsGameWon)
         {
             if (agent != null && agent.enabled && agent.isOnNavMesh) agent.isStopped = true;
+            return;
+        }
+
+        if (reviveCalmTimer > 0f)
+        {
+            reviveCalmTimer -= Time.deltaTime;
+            UpdateWander();
+            UpdateBodyFacing();
             return;
         }
 
@@ -294,6 +307,13 @@ public class SmilyHoundAI : MonoBehaviour
             toPlayer.y = 0f;
             if (toPlayer.sqrMagnitude > 0.04f) desiredDir = toPlayer.normalized;
         }
+        else if (playerInSight && player != null)
+        {
+            // If the hound has sight of the player while wandering / paused, orient toward player
+            Vector3 toPlayer = player.position - transform.position;
+            toPlayer.y = 0f;
+            if (toPlayer.sqrMagnitude > 0.04f) desiredDir = toPlayer.normalized;
+        }
         else if (agent != null)
         {
             Vector3 vel = agent.velocity;
@@ -319,18 +339,83 @@ public class SmilyHoundAI : MonoBehaviour
     {
         if (occlusionFilter == null || player == null) return;
         Vector3 eyePos = transform.position + Vector3.up * eyeHeight;
-        Vector3 playerHead = player.position + Vector3.up * 1.5f;
-        bool blocked = Physics.Linecast(eyePos, playerHead, LayerMask.GetMask("Default"), QueryTriggerInteraction.Ignore);
-        float targetCutoff = blocked ? 900f : 22000f;
+        bool hasLoS = CheckLineOfSight(eyePos, transform.forward, 30f, 360f, 30f);
+        float targetCutoff = hasLoS ? 22000f : 900f;
         occlusionFilter.cutoffFrequency = Mathf.Lerp(occlusionFilter.cutoffFrequency, targetCutoff, Time.deltaTime * 8f);
     }
 
     private bool HasClearLineOfSightToPlayer()
     {
         if (player == null) return false;
-        Vector3 origin = transform.position + Vector3.up * 0.85f;
-        Vector3 target = player.position + Vector3.up * 1.0f;
-        return !Physics.Linecast(origin, target, LayerMask.GetMask("Default"), QueryTriggerInteraction.Ignore);
+        Vector3 eyePos = transform.position + Vector3.up * eyeHeight;
+        return CheckLineOfSight(eyePos, transform.forward, viewDistanceFlashlight, 360f, viewDistanceFlashlight);
+    }
+
+    /// <summary>
+    /// Robust multi-point line-of-sight check testing Head, Chest, and Hips on the player.
+    /// Safely ignores the hound's own body and confirms clear sightline through level geometry.
+    /// </summary>
+    private bool CheckLineOfSight(Vector3 eyePos, Vector3 forward, float maxRange, float maxAngle, float proximityRadius)
+    {
+        if (player == null) return false;
+
+        Vector3 playerPos = player.position;
+        float dist = Vector3.Distance(transform.position, playerPos);
+        if (dist > maxRange) return false;
+
+        // Proximity detection: within proximityRadius (e.g. 4.5m), 360-degree awareness if unblocked
+        bool withinProximity = dist <= proximityRadius;
+
+        if (!withinProximity)
+        {
+            Vector3 flatToPlayer = new Vector3(playerPos.x - transform.position.x, 0f, playerPos.z - transform.position.z);
+            Vector3 flatForward = new Vector3(forward.x, 0f, forward.z);
+            if (flatToPlayer.sqrMagnitude > 0.01f && flatForward.sqrMagnitude > 0.01f)
+            {
+                float angle = Vector3.Angle(flatForward, flatToPlayer);
+                if (angle > maxAngle * 0.5f) return false;
+            }
+        }
+
+        // Test 3 points on player: Head (1.6m), Chest (1.05m), and Hips/Feet (0.50m)
+        Vector3[] checkTargets = new Vector3[]
+        {
+            playerPos + Vector3.up * 1.60f,
+            playerPos + Vector3.up * 1.05f,
+            playerPos + Vector3.up * 0.50f
+        };
+
+        for (int i = 0; i < checkTargets.Length; i++)
+        {
+            Vector3 target = checkTargets[i];
+            Vector3 dir = target - eyePos;
+            float targetDist = dir.magnitude;
+            if (targetDist <= 0.05f) return true;
+
+            Vector3 normDir = dir / targetDist;
+            Vector3 rayStart = eyePos + normDir * 0.35f; // offset past hound's own capsule
+            float rayLen = Mathf.Max(0.1f, targetDist - 0.40f);
+
+            RaycastHit[] hits = raycastHitBuffer;
+            int hitCount = Physics.RaycastNonAlloc(rayStart, normDir, hits, rayLen, ~0, QueryTriggerInteraction.Ignore);
+            bool blocked = false;
+
+            for (int h = 0; h < hitCount; h++)
+            {
+                Transform hitT = hits[h].transform;
+                if (hitT == null) continue;
+                if (hitT == transform || hitT.IsChildOf(transform)) continue;
+                if (hitT == player || hitT.IsChildOf(player)) continue;
+                if (hitT.name.StartsWith("Chalk_")) continue;
+
+                blocked = true;
+                break;
+            }
+
+            if (!blocked) return true;
+        }
+
+        return false;
     }
 
     // =========================================================================
@@ -355,54 +440,55 @@ public class SmilyHoundAI : MonoBehaviour
         }
 
         Vector3 eyePos = transform.position + Vector3.up * eyeHeight;
-        Vector3 playerAim = player.position + Vector3.up * 1.0f;
-        Vector3 toPlayer = (playerAim - eyePos).normalized;
 
         Flashlight fl = player.GetComponentInChildren<Flashlight>();
         bool flashlightOn = (fl != null && fl.IsOn);
 
-        // Phase 2.3: 9m view distance when flashlight is OFF, 22m when flashlight is ON
         float maxRange = flashlightOn ? viewDistanceFlashlight : viewDistance;
+        float currentAngle = flashlightOn ? Mathf.Min(160f, viewAngle * 1.3f) : viewAngle;
 
-        playerInSight = false;
-
-        if (distToPlayer <= maxRange)
-        {
-            float angle = Vector3.Angle(transform.forward, toPlayer);
-            if (angle <= viewAngle * 0.5f || distToPlayer <= scentRadius)
-            {
-                if (!Physics.Raycast(eyePos, toPlayer, distToPlayer, LayerMask.GetMask("Default"), QueryTriggerInteraction.Ignore))
-                {
-                    playerInSight = true;
-                    lastKnownPlayerPos = player.position;
-                }
-            }
-        }
+        playerInSight = CheckLineOfSight(eyePos, transform.forward, maxRange, currentAngle, scentRadius);
 
         if (playerInSight)
         {
+            lastKnownPlayerPos = player.position;
+
             StarterAssets.FirstPersonController fpc = player.GetComponent<StarterAssets.FirstPersonController>();
             bool isSprinting = fpc != null && fpc.IsSprinting;
 
-            // Quiet walking with flashlight off beyond 6m builds suspicion slowly so player can sneak past
-            float rate = 0.28f;
-            if (flashlightOn) rate += 0.95f;
-            if (isSprinting) rate += 1.65f;
-            if (distToPlayer < 4.5f) rate += 1.15f;
-            else if (!flashlightOn && !isSprinting && distToPlayer > 6.0f) rate = 0.12f;
+            Vector3 flatToPlayer = new Vector3(player.position.x - transform.position.x, 0f, player.position.z - transform.position.z);
+            Vector3 flatForward = new Vector3(transform.forward.x, 0f, transform.forward.z);
+            float viewAng = (flatToPlayer.sqrMagnitude > 0.01f && flatForward.sqrMagnitude > 0.01f)
+                ? Vector3.Angle(flatForward, flatToPlayer)
+                : 0f;
 
-            detectionMeter = Mathf.Clamp01(detectionMeter + rate * Time.deltaTime);
+            // Immediately catch/attack if player is right under the hound's nose (< 3.0m)
+            if (distToPlayer <= 3.0f)
+            {
+                detectionMeter = 1.0f;
+            }
+            else
+            {
+                // Responsive awareness rate when in sight
+                float rate = 0.65f;
+                if (viewAng < 50f) rate += 0.85f; // Directly in front view
+                if (flashlightOn) rate += 1.40f;
+                if (isSprinting) rate += 2.20f;
+                if (distToPlayer < 6.0f) rate += 0.90f;
+
+                detectionMeter = Mathf.Clamp01(detectionMeter + rate * Time.deltaTime);
+            }
 
             if (CurrentState != HoundState.Chasing && CurrentState != HoundState.Pouncing)
             {
-                if (detectionMeter >= 0.45f && CurrentState == HoundState.Wander)
+                if (detectionMeter >= 0.35f && CurrentState == HoundState.Wander)
                 {
                     SetState(HoundState.InvestigatingSound, 4.5f);
                     agent.isStopped = false;
                     agent.speed = stalkSpeed;
                     agent.SetDestination(lastKnownPlayerPos);
 
-                    // Single alarming screech snarl when genuinely alert with line of sight
+                    // Single alarming screech snarl when alert with line of sight
                     if (!hasPlayedAlertGrowl)
                     {
                         hasPlayedAlertGrowl = true;
@@ -410,7 +496,7 @@ public class SmilyHoundAI : MonoBehaviour
                     }
                 }
 
-                if (detectionMeter >= 1.0f)
+                if (detectionMeter >= 0.85f)
                 {
                     StartChase();
                 }
@@ -418,13 +504,15 @@ public class SmilyHoundAI : MonoBehaviour
         }
         else if (CurrentState != HoundState.Chasing)
         {
-            detectionMeter = Mathf.MoveTowards(detectionMeter, 0f, Time.deltaTime * 0.55f);
+            detectionMeter = Mathf.MoveTowards(detectionMeter, 0f, Time.deltaTime * 0.45f);
             if (detectionMeter < 0.15f) hasPlayedAlertGrowl = false;
         }
     }
 
     private void HandleNoiseHeard(Vector3 noiseOrigin, float noiseRadius)
     {
+        if (reviveCalmTimer > 0f) return;
+        if (PlayerLockerController.IsInLocker || PlayerVentController.IsInVent) return;
         if (CurrentState == HoundState.Chasing || CurrentState == HoundState.Pouncing) return;
 
         float distToNoise = Vector3.Distance(transform.position, noiseOrigin);
@@ -467,19 +555,39 @@ public class SmilyHoundAI : MonoBehaviour
     {
         if (agent == null || !agent.isOnNavMesh) return;
 
-        // Active mutual separation: if Bacteria is too close in the same hallway, diverge immediately!
+        // Active mutual separation: if Bacteria is too close in the same hallway, diverge with cooldown
         if (VillainAI.Instance != null && VillainAI.Instance.gameObject.activeInHierarchy)
         {
-            float distToBacteria = Vector3.Distance(transform.position, VillainAI.Instance.transform.position);
-            if (distToBacteria < 16f)
+            if (bacteriaSeparationCooldown > 0f)
             {
-                agent.isStopped = false;
-                agent.speed = patrolSpeed;
-                Vector3 dest = PickWanderDestination();
-                agent.SetDestination(dest);
-                waitTimer = 0f;
-                wanderTimeoutTimer = 0f;
-                return;
+                bacteriaSeparationCooldown -= Time.deltaTime;
+            }
+            else
+            {
+                float distToBacteria = Vector3.Distance(transform.position, VillainAI.Instance.transform.position);
+                if (distToBacteria < 16f)
+                {
+                    bacteriaSeparationCooldown = 3.0f;
+                    agent.isStopped = false;
+                    agent.speed = patrolSpeed;
+                    Vector3 awayDir = transform.position - VillainAI.Instance.transform.position;
+                    awayDir.y = 0f;
+                    if (awayDir.sqrMagnitude < 0.01f) awayDir = -transform.forward;
+                    awayDir.Normalize();
+
+                    Vector3 targetAway = transform.position + awayDir * 18f;
+                    if (NavMesh.SamplePosition(targetAway, out NavMeshHit awayHit, 8f, NavMesh.AllAreas))
+                    {
+                        agent.SetDestination(awayHit.position);
+                    }
+                    else
+                    {
+                        agent.SetDestination(PickWanderDestination());
+                    }
+                    waitTimer = 0f;
+                    wanderTimeoutTimer = 0f;
+                    return;
+                }
             }
         }
 
@@ -539,6 +647,7 @@ public class SmilyHoundAI : MonoBehaviour
 
     private void UpdateAmbushWaiting()
     {
+        if (agent != null && agent.isOnNavMesh) agent.isStopped = false;
         agent.speed = stalkSpeed;
 
         if (!agent.pathPending && agent.remainingDistance <= agent.stoppingDistance + 0.35f)
@@ -595,6 +704,7 @@ public class SmilyHoundAI : MonoBehaviour
 
     private void UpdateInspectingHiding()
     {
+        if (agent != null && agent.isOnNavMesh) agent.isStopped = false;
         agent.speed = stalkSpeed;
         stateTimer -= Time.deltaTime;
 
@@ -668,6 +778,49 @@ public class SmilyHoundAI : MonoBehaviour
         agent.isStopped = false;
         pounceRoutine = null;
         SetState(HoundState.Chasing, 0f);
+    }
+
+    /// <summary>
+    /// Resets the Hound after a player rewarded-ad revive, moving it away and calming pursuit.
+    /// </summary>
+    public void ResetAfterRevive(float calmDuration = 6f)
+    {
+        if (pounceRoutine != null)
+        {
+            StopCoroutine(pounceRoutine);
+            pounceRoutine = null;
+        }
+
+        if (gait != null) gait.ResetKillJumpscare();
+
+        reviveCalmTimer = calmDuration;
+        detectionMeter = 0f;
+        playerInSight = false;
+        hasPlayedAlertGrowl = false;
+        SetState(HoundState.Wander, 0f);
+        waitTimer = 1.5f;
+
+        if (agent != null)
+        {
+            agent.enabled = true;
+            Vector3 relocateTarget = portalPosition != Vector3.zero ? portalPosition : transform.position;
+            if (player != null && Vector3.Distance(relocateTarget, player.position) < 16f)
+            {
+                Vector3 awayDir = transform.position - player.position;
+                awayDir.y = 0f;
+                if (awayDir.sqrMagnitude < 0.01f) awayDir = Vector3.forward;
+                relocateTarget = player.position + awayDir.normalized * 22f;
+            }
+            if (NavMesh.SamplePosition(relocateTarget, out NavMeshHit hit, 12f, NavMesh.AllAreas))
+            {
+                agent.Warp(hit.position);
+            }
+            if (agent.isOnNavMesh)
+            {
+                agent.isStopped = false;
+                agent.ResetPath();
+            }
+        }
     }
 
     private void InvestigatePlayerHiding()

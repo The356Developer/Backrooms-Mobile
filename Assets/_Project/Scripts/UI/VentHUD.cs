@@ -24,13 +24,20 @@ public class VentHUD : MonoBehaviour
 
     private VisualElement root;
     private VisualElement vignette;
+    private VisualElement promptContainer;
     private VisualElement promptCard;
     private Label keyLabel;
     private Label actionLabel;
     private Label hintLabel;
     private Label hiddenLabel;
 
+    private Rect appliedSafeArea;
+    private int appliedScreenWidth;
+    private int appliedScreenHeight;
+
     private PromptMode mode = PromptMode.None;
+    public PromptMode CurrentMode => mode;
+    public bool IsPromptActive => mode != PromptMode.None;
     private bool hidden;
     private float promptOpacity;
     private float vignetteOpacity;
@@ -83,6 +90,8 @@ public class VentHUD : MonoBehaviour
     private void Update()
     {
         if (root == null) return;
+
+        UpdateSafeArea();
 
         float dt = Time.unscaledDeltaTime;
         pulse += dt * 3.2f;
@@ -235,14 +244,14 @@ public class VentHUD : MonoBehaviour
         root.Add(hiddenLabel);
 
         // ---- Prompt card ----
-        VisualElement container = new VisualElement();
-        container.pickingMode = PickingMode.Ignore;
-        container.style.position = Position.Absolute;
-        container.style.bottom = IsMobile ? 150f : 110f;
-        container.style.left = 0f;
-        container.style.right = 0f;
-        container.style.alignItems = Align.Center;
-        root.Add(container);
+        promptContainer = new VisualElement();
+        promptContainer.pickingMode = PickingMode.Ignore;
+        promptContainer.style.position = Position.Absolute;
+        promptContainer.style.bottom = IsMobile ? 150f : 110f;
+        promptContainer.style.left = 0f;
+        promptContainer.style.right = 0f;
+        promptContainer.style.alignItems = Align.Center;
+        root.Add(promptContainer);
 
         promptCard = new VisualElement();
         promptCard.pickingMode = PickingMode.Ignore;
@@ -276,7 +285,7 @@ public class VentHUD : MonoBehaviour
                 evt.StopPropagation();
             }
         });
-        container.Add(promptCard);
+        promptContainer.Add(promptCard);
 
         keyLabel = new Label("[E]");
         keyLabel.pickingMode = PickingMode.Ignore;
@@ -347,5 +356,31 @@ public class VentHUD : MonoBehaviour
         tex.SetPixels32(px);
         tex.Apply(false, true);
         return tex;
+    }
+
+    private void UpdateSafeArea()
+    {
+        if (promptContainer == null || root == null) return;
+
+        Rect safeArea = Screen.safeArea;
+        if (safeArea.width <= 0f || safeArea.height <= 0f)
+            safeArea = new Rect(0f, 0f, Screen.width, Screen.height);
+
+        if (safeArea == appliedSafeArea &&
+            Screen.width == appliedScreenWidth &&
+            Screen.height == appliedScreenHeight)
+            return;
+
+        float panelHeight = root.resolvedStyle.height;
+        if (float.IsNaN(panelHeight) || panelHeight <= 0f) return;
+
+        appliedSafeArea = safeArea;
+        appliedScreenWidth = Screen.width;
+        appliedScreenHeight = Screen.height;
+
+        float toPanelY = panelHeight / Mathf.Max(1f, Screen.height);
+        float insetBottom = Mathf.Max(0f, safeArea.yMin * toPanelY);
+
+        promptContainer.style.bottom = (IsMobile ? 150f : 110f) + insetBottom;
     }
 }

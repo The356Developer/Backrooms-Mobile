@@ -15,7 +15,7 @@ public class BackroomsExitZone : MonoBehaviour
     [Tooltip("Ambient beacon hum that helps the player locate the exit when nearby.")]
     [SerializeField] AudioClip beaconHumAudio;
     [Range(0f, 1f)]
-    [SerializeField] float beaconHumVolume = 0.5f;
+    [SerializeField] float beaconHumVolume = 0.20f;
     [SerializeField] float maxHearingDistance = 18f;
 
     BoxCollider triggerCollider;
@@ -39,7 +39,7 @@ public class BackroomsExitZone : MonoBehaviour
         audioSource.rolloffMode = AudioRolloffMode.Linear;
         audioSource.minDistance = 2f;
         audioSource.maxDistance = maxHearingDistance;
-        audioSource.volume = beaconHumVolume;
+        audioSource.volume = Mathf.Min(beaconHumVolume, 0.22f) * GameSettings.MasterVolume;
 
         if (beaconHumAudio == null)
         {
@@ -95,12 +95,12 @@ public class BackroomsExitZone : MonoBehaviour
         Vector3 localPos = transform.InverseTransformPoint(playerRoot.position);
 
         // Width opening between left and right posts (posts at +-0.85m)
-        if (Mathf.Abs(localPos.x) > 0.85f) return;
+        if (Mathf.Abs(localPos.x) > 0.95f) return;
         // Height check (doorway opening is 2.45m high)
-        if (localPos.y < -0.3f || localPos.y > 2.5f) return;
+        if (localPos.y < -0.3f || localPos.y > 2.6f) return;
         // Depth check: entering from room front (-Z) through threshold (+0.1m).
-        // Must NOT be behind the wall (localPos.z > 0.25m).
-        if (localPos.z > 0.25f || localPos.z < -0.85f) return;
+        // Must NOT be behind the wall (localPos.z > 0.35m).
+        if (localPos.z > 0.35f || localPos.z < -1.15f) return;
 
         // 2. Line of sight check: verify no solid wall separates the doorway center from the player.
         // This guarantees that approaching the door from behind a partition wall will never trigger escape.
@@ -141,28 +141,37 @@ public class BackroomsExitZone : MonoBehaviour
         exitObj.transform.position = position;
         exitObj.transform.rotation = rotation;
 
-        // Trigger Collider: tightly scoped to the doorway opening so it never extends through back walls
+        if (wallMat == null)
+        {
+            wallMat = Resources.Load<Material>("Materials/M_Backrooms_DoorFrame");
+#if UNITY_EDITOR
+            if (wallMat == null)
+            {
+                wallMat = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Art/Environment/Backrooms/Materials/M_Backrooms_DoorFrame.mat");
+            }
+#endif
+        }
+
+        // Trigger Collider: generous and scoped to the doorway opening
         BoxCollider box = exitObj.AddComponent<BoxCollider>();
         box.isTrigger = true;
-        box.size = new Vector3(1.5f, 2.3f, 0.7f);
-        box.center = new Vector3(0f, 1.15f, -0.15f);
+        box.size = new Vector3(1.6f, 2.4f, 1.2f);
+        box.center = new Vector3(0f, 1.2f, -0.20f);
 
         exitObj.AddComponent<BackroomsExitZone>();
 
-        // Door frame - Left post
-        CreateBoxPart(exitObj.transform, "Exit_Frame_Left", new Vector3(-0.85f, 1.25f, 0f), new Vector3(0.18f, 2.5f, 0.28f), wallMat);
-        // Door frame - Right post
-        CreateBoxPart(exitObj.transform, "Exit_Frame_Right", new Vector3(0.85f, 1.25f, 0f), new Vector3(0.18f, 2.5f, 0.28f), wallMat);
-        // Door frame - Top lintel
+        // Door frame - Left post, Right post, Top lintel (top lintel sits cleanly above posts to avoid corner Z-fighting)
+        CreateBoxPart(exitObj.transform, "Exit_Frame_Left", new Vector3(-0.85f, 1.18f, 0f), new Vector3(0.18f, 2.36f, 0.28f), wallMat);
+        CreateBoxPart(exitObj.transform, "Exit_Frame_Right", new Vector3(0.85f, 1.18f, 0f), new Vector3(0.18f, 2.36f, 0.28f), wallMat);
         CreateBoxPart(exitObj.transform, "Exit_Frame_Top", new Vector3(0f, 2.45f, 0f), new Vector3(1.88f, 0.18f, 0.28f), wallMat);
 
-        // Dark threshold / portal void behind the door frame
-        GameObject voidPlane = CreateBoxPart(exitObj.transform, "Exit_Threshold_Void", new Vector3(0f, 1.2f, 0.1f), new Vector3(1.55f, 2.3f, 0.08f), null);
+        // Dark threshold / portal void flush in front of the backing wall so wallpaper never occludes it
+        GameObject voidPlane = CreateBoxPart(exitObj.transform, "Exit_Threshold_Void", new Vector3(0f, 1.18f, -0.06f), new Vector3(1.52f, 2.34f, 0.06f), null);
         var voidRend = voidPlane.GetComponent<Renderer>();
         if (voidRend != null)
         {
             Material voidMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
-            voidMat.color = new Color(0.02f, 0.04f, 0.02f);
+            voidMat.color = new Color(0.015f, 0.018f, 0.015f);
             voidRend.sharedMaterial = voidMat;
         }
 
@@ -171,11 +180,25 @@ public class BackroomsExitZone : MonoBehaviour
         var signRend = signBox.GetComponent<Renderer>();
         if (signRend != null)
         {
-            Material signMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
-            signMat.color = new Color(0.15f, 0.65f, 0.35f);
-            signMat.EnableKeyword("_EMISSION");
-            signMat.SetColor("_EmissionColor", new Color(0.15f, 1.4f, 0.45f) * 2.2f);
-            signRend.sharedMaterial = signMat;
+            Material signMat = Resources.Load<Material>("Materials/M_Backrooms_ExitSign");
+#if UNITY_EDITOR
+            if (signMat == null)
+            {
+                signMat = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Art/Environment/Backrooms/Materials/M_Backrooms_ExitSign.mat");
+            }
+#endif
+            if (signMat != null)
+            {
+                signRend.sharedMaterial = signMat;
+            }
+            else
+            {
+                Material fallbackMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+                fallbackMat.color = new Color(0.15f, 0.65f, 0.35f);
+                fallbackMat.EnableKeyword("_EMISSION");
+                fallbackMat.SetColor("_EmissionColor", new Color(0.15f, 1.4f, 0.45f) * 2.2f);
+                signRend.sharedMaterial = fallbackMat;
+            }
         }
 
         // Green Emergency Light
@@ -186,8 +209,8 @@ public class BackroomsExitZone : MonoBehaviour
         Light lightComp = lightObj.AddComponent<Light>();
         lightComp.type = LightType.Point;
         lightComp.color = new Color(0.25f, 0.98f, 0.45f);
-        lightComp.intensity = 2.8f;
-        lightComp.range = 8.5f;
+        lightComp.intensity = 2.4f;
+        lightComp.range = 6.0f;
         lightComp.shadows = LightShadows.None;
 
         return exitObj;
@@ -211,12 +234,12 @@ public class BackroomsExitZone : MonoBehaviour
         exitObj.AddComponent<BackroomsExitZone>();
 
         // Door frame - Left post, Right post, Top lintel
-        CreateBoxPart(exitObj.transform, "Exit_Frame_Left", new Vector3(-0.85f, 1.25f, 0f), new Vector3(0.18f, 2.5f, 0.28f), frameMat);
-        CreateBoxPart(exitObj.transform, "Exit_Frame_Right", new Vector3(0.85f, 1.25f, 0f), new Vector3(0.18f, 2.5f, 0.28f), frameMat);
+        CreateBoxPart(exitObj.transform, "Exit_Frame_Left", new Vector3(-0.85f, 1.18f, 0f), new Vector3(0.18f, 2.36f, 0.28f), frameMat);
+        CreateBoxPart(exitObj.transform, "Exit_Frame_Right", new Vector3(0.85f, 1.18f, 0f), new Vector3(0.18f, 2.36f, 0.28f), frameMat);
         CreateBoxPart(exitObj.transform, "Exit_Frame_Top", new Vector3(0f, 2.45f, 0f), new Vector3(1.88f, 0.18f, 0.28f), frameMat);
 
-        // Dark threshold / portal void behind the door frame
-        GameObject voidPlane = CreateBoxPart(exitObj.transform, "Exit_Threshold_Void", new Vector3(0f, 1.2f, 0.1f), new Vector3(1.55f, 2.3f, 0.08f), null);
+        // Dark threshold / portal void flush in front of the backing wall
+        GameObject voidPlane = CreateBoxPart(exitObj.transform, "Exit_Threshold_Void", new Vector3(0f, 1.18f, -0.06f), new Vector3(1.52f, 2.34f, 0.06f), null);
         var voidRend = voidPlane.GetComponent<Renderer>();
         if (voidRend != null)
         {

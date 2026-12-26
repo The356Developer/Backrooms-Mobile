@@ -154,7 +154,14 @@ public class PlayerLockerController : MonoBehaviour
         if (cooldown > 0f) return;
 
         LockerHideSpot spot = FindUsableLocker();
-        if (spot == null) return;
+        if (spot == null)
+        {
+            if (hud != null && (hud.CurrentMode == VentHUD.PromptMode.EnterLocker || hud.CurrentMode == VentHUD.PromptMode.TooClose))
+            {
+                hud.SetPrompt(VentHUD.PromptMode.None);
+            }
+            return;
+        }
 
         VillainAI villain = VillainAI.Instance;
         bool threatened = villain != null && villain.isActiveAndEnabled &&
@@ -164,6 +171,18 @@ public class PlayerLockerController : MonoBehaviour
         {
             float villainDist = Vector3.Distance(villain.transform.position, transform.position);
             if (villainDist < minVillainDistance)
+            {
+                hud.SetPrompt(VentHUD.PromptMode.TooClose);
+                return;
+            }
+        }
+
+        AgathaAI agatha = AgathaAI.Instance;
+        if (agatha != null && agatha.isActiveAndEnabled &&
+            (agatha.currentState == AgathaAI.AgathaState.ChasingPlayer || agatha.currentState == AgathaAI.AgathaState.BreachingHouse))
+        {
+            float agathaDist = Vector3.Distance(agatha.transform.position, transform.position);
+            if (agathaDist < minVillainDistance)
             {
                 hud.SetPrompt(VentHUD.PromptMode.TooClose);
                 return;
@@ -228,6 +247,9 @@ public class PlayerLockerController : MonoBehaviour
 
         VillainAI villain = VillainAI.Instance;
         if (villain != null) villain.OnPlayerHidInVent(spot.FrontPoint, spot.DoorPoint);
+
+        AgathaAI agatha = AgathaAI.Instance;
+        if (agatha != null) agatha.OnPlayerHidInLocker();
 
         Vector3 front = spot.FrontPoint;
         Vector3 inside = spot.HidePoint;
@@ -424,7 +446,10 @@ public class PlayerLockerController : MonoBehaviour
         savedPitch = fpc.CurrentPitch;
         savedCamLocalPos = camRoot.localPosition;
         floorY = cc != null ? cc.bounds.min.y : transform.position.y;
-        standEye = Mathf.Max(1.5f, savedPos.y + savedCamLocalPos.y - floorY);
+        float defaultEye = Mathf.Max(1.5f, savedPos.y + savedCamLocalPos.y - floorY);
+        float lockerScaleY = spot != null ? Mathf.Max(0.5f, spot.transform.lossyScale.y) : 1f;
+        // Scale eye height for scaled lockers (e.g., Level 94 0.75x) so camera peers cleanly through louver slits
+        standEye = lockerScaleY < 0.95f ? (1.52f * lockerScaleY) : defaultEye;
 
         if (inputs != null) inputs.jump = false;
         if (motion != null) motion.enabled = false;

@@ -26,17 +26,17 @@ public class PlayerSanity : MonoBehaviour
 
     [Header("Decay Rates (points per minute)")]
     [Tooltip("Passive sanity drain per minute of surviving in the Backrooms.")]
-    [SerializeField] private float passiveDrainPerMinute = 2.4f;
+    [SerializeField] private float passiveDrainPerMinute = 5.5f;
 
     [Tooltip("Additional drain per minute when flashlight is off in pitch darkness.")]
-    [SerializeField] private float darknessDrainPerMinute = 2.0f;
+    [SerializeField] private float darknessDrainPerMinute = 4.5f;
 
     [Header("Intense Fear Decay (points per second)")]
     [Tooltip("Sanity drained per second while actively pursued by the creature.")]
-    [SerializeField] private float chaseDrainPerSecond = 1.4f;
+    [SerializeField] private float chaseDrainPerSecond = 2.2f;
 
     [Tooltip("Sanity drained per second while the creature is searching nearby.")]
-    [SerializeField] private float searchDrainPerSecond = 0.5f;
+    [SerializeField] private float searchDrainPerSecond = 0.9f;
 
     [Header("Recovery Rates")]
     [Tooltip("Sanity points restored per minute while safely tucked inside a vent.")]
@@ -95,13 +95,16 @@ public class PlayerSanity : MonoBehaviour
         if (PauseMenuController.IsPaused || GameOverController.IsGameOver || VictoryController.IsGameWon)
             return;
 
+        if (HousePrologueDirector.Instance != null && HousePrologueDirector.Instance.isPrologueActive)
+            return;
+
         float dt = Time.deltaTime;
         if (dt <= 0f) return;
 
-        // 1. Check if safe inside a vent
-        if (PlayerVentController.IsInVent)
+        // 1. Check if safe inside a vent or locker
+        if (PlayerVentController.IsInVent || PlayerLockerController.IsInLocker)
         {
-            // Recover sanity slowly while safe in the duct
+            // Recover sanity slowly while safe inside hide spots
             float recovery = (ventRecoveryPerMinute / 60f) * dt;
             ApplySanityDelta(recovery);
             return;

@@ -4,7 +4,7 @@ using UnityEngine;
 
 public static class SplashScreenSetupUtility
 {
-    const string LogoPath = "Assets/_Project/Art/UI/Logo/backrooms_no_exit_title_transparent_cropped.png";
+    const string LogoPath = "Assets/_Project/Art/UI/Logo/game_logo_level0_bacteria_1920x1080.png";
 
     [MenuItem("Tools/Backrooms/Build & Mobile/Configure Native Splash Screen")]
     public static void ConfigureNativeSplashScreen()
@@ -20,16 +20,16 @@ public static class SplashScreenSetupUtility
 
         // Configure PlayerSettings.SplashScreen
         PlayerSettings.SplashScreen.show = true;
-        PlayerSettings.SplashScreen.backgroundColor = new Color(0.04f, 0.05f, 0.03f, 1f); // Dark Backrooms liminal tint
+        PlayerSettings.SplashScreen.showUnityLogo = false;
+        PlayerSettings.SplashScreen.backgroundColor = Color.black;
         PlayerSettings.SplashScreen.animationMode = PlayerSettings.SplashScreen.AnimationMode.Dolly;
-        PlayerSettings.SplashScreen.unityLogoStyle = PlayerSettings.SplashScreen.UnityLogoStyle.DarkOnLight;
-        PlayerSettings.SplashScreen.drawMode = PlayerSettings.SplashScreen.DrawMode.UnityLogoBelow;
+        PlayerSettings.SplashScreen.drawMode = PlayerSettings.SplashScreen.DrawMode.AllSequential;
 
         if (logoSprite != null)
         {
             PlayerSettings.SplashScreenLogo gameLogo = PlayerSettings.SplashScreenLogo.Create(2.5f, logoSprite);
             PlayerSettings.SplashScreen.logos = new PlayerSettings.SplashScreenLogo[] { gameLogo };
-            Debug.Log($"[SplashScreenSetup] Set native splash logo with duration 2.5s using {logoSprite.name}.");
+            Debug.Log($"[SplashScreenSetup] Set native splash logo with duration 2.5s using {logoSprite.name} (showUnityLogo = false).");
         }
 
         // Configure native Android Splash Screen through SerializedObject to ensure exact engine property mapping
@@ -37,6 +37,25 @@ public static class SplashScreenSetupUtility
         if (projectSettingsAssets != null && projectSettingsAssets.Length > 0)
         {
             SerializedObject serializedSettings = new SerializedObject(projectSettingsAssets[0]);
+
+            // Ensure showUnitySplashLogo is disabled in ProjectSettings
+            SerializedProperty showUnityLogoProp = serializedSettings.FindProperty("m_ShowUnitySplashLogo");
+            if (showUnityLogoProp != null)
+            {
+                showUnityLogoProp.boolValue = false;
+            }
+
+            SerializedProperty splashColorProp = serializedSettings.FindProperty("m_SplashScreenBackgroundColor");
+            if (splashColorProp != null)
+            {
+                splashColorProp.colorValue = Color.black;
+            }
+
+            SerializedProperty drawModeProp = serializedSettings.FindProperty("m_SplashScreenDrawMode");
+            if (drawModeProp != null)
+            {
+                drawModeProp.intValue = 1; // AllSequential
+            }
 
             // Set Android native splash screen texture and scale
             SerializedProperty androidSplashProp = serializedSettings.FindProperty("androidSplashScreen");
@@ -54,7 +73,7 @@ public static class SplashScreenSetupUtility
 
             serializedSettings.ApplyModifiedProperties();
             AssetDatabase.SaveAssets();
-            Debug.Log("[SplashScreenSetup] Successfully configured native Android splash screen.");
+            Debug.Log("[SplashScreenSetup] Successfully configured native splash screen (Unity logo removed, Backrooms Bacteria logo active).");
 
             if (!EditorApplication.isUpdating && !EditorApplication.isCompiling)
             {

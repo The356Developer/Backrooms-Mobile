@@ -61,6 +61,24 @@ public class Level94HorizonLandscape : MonoBehaviour
         {
             BuildLandscape();
         }
+        else if (Application.isPlaying)
+        {
+            OptimizeHorizonHierarchy(existing);
+        }
+    }
+
+    private void OptimizeHorizonHierarchy(GameObject root)
+    {
+        if (root == null) return;
+        foreach (MeshRenderer mr in root.GetComponentsInChildren<MeshRenderer>(true))
+        {
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+        foreach (Collider col in root.GetComponentsInChildren<Collider>(true))
+        {
+            if (col.gameObject.name == "Horizon_Rolling_Hills") continue;
+            col.enabled = false;
+        }
     }
 
     private void ClearExistingLandscape()
@@ -140,6 +158,7 @@ public class Level94HorizonLandscape : MonoBehaviour
 
         var mr = hillsObj.AddComponent<MeshRenderer>();
         if (grassMaterial != null) mr.sharedMaterial = grassMaterial;
+        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
         var mc = hillsObj.AddComponent<MeshCollider>();
         mc.sharedMesh = terrainMesh;
@@ -152,6 +171,8 @@ public class Level94HorizonLandscape : MonoBehaviour
 
         // 4. Distant Fences & Streetlights
         SpawnDistantProps(container.transform);
+
+        OptimizeHorizonHierarchy(container);
 
         Debug.Log("[Level94HorizonLandscape] Successfully generated expansive 1200m rolling hills horizon landscape!");
     }
@@ -197,17 +218,18 @@ public class Level94HorizonLandscape : MonoBehaviour
         Mesh mesh = new Mesh();
         mesh.name = "Level94_ProceduralHorizonMesh";
 
-        float step = totalSize / resolution;
+        int res = (Application.isPlaying && PlatformUtils.IsMobile) ? Mathf.Min(resolution, 80) : resolution;
+        float step = totalSize / res;
         float halfSize = totalSize * 0.5f;
-        int vCount = resolution + 1;
+        int vCount = res + 1;
 
         Vector3[] vertices = new Vector3[vCount * vCount];
         Vector2[] uv0 = new Vector2[vertices.Length];
         Vector2[] uv1 = new Vector2[vertices.Length];
 
-        for (int z = 0; z <= resolution; z++)
+        for (int z = 0; z <= res; z++)
         {
-            for (int x = 0; x <= resolution; x++)
+            for (int x = 0; x <= res; x++)
             {
                 int index = z * vCount + x;
                 float worldX = -halfSize + x * step;
@@ -222,13 +244,15 @@ public class Level94HorizonLandscape : MonoBehaviour
         }
 
         List<int> triangles = new List<int>();
-        for (int z = 0; z < resolution; z++)
+        for (int z = 0; z < res; z++)
         {
-            for (int x = 0; x < resolution; x++)
+            for (int x = 0; x < res; x++)
             {
                 float cellCenterX = -halfSize + (x + 0.5f) * step;
                 float cellCenterZ = -halfSize + (z + 0.5f) * step;
-                if (Mathf.Abs(cellCenterX) < 70.5f && Mathf.Abs(cellCenterZ) < 70.5f)
+                // Inset cutout by half a cell so neither PC nor Mobile (res=80, step=15m) leaves a void trench around ±70.5m
+                float cutoutHalf = Mathf.Max(55f, 70.5f - step * 0.55f);
+                if (Mathf.Abs(cellCenterX) < cutoutHalf && Mathf.Abs(cellCenterZ) < cutoutHalf)
                     continue;
 
                 int i0 = z * vCount + x;
@@ -403,7 +427,7 @@ public class Level94HorizonLandscape : MonoBehaviour
                     fenceObj.name = $"Distant_Fence_{i}_{f}";
                     fenceObj.transform.position = fPos;
                     fenceObj.transform.rotation = rot;
-                    fenceObj.transform.localScale = new Vector3(0.01f, 0.01f, 0.01f);
+                    fenceObj.transform.localScale = new Vector3(0.85f, 0.85f, 0.85f);
                     fenceObj.isStatic = true;
                 }
             }

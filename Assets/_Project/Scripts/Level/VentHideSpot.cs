@@ -141,8 +141,8 @@ public class VentHideSpot : MonoBehaviour
         float frameZ = -0.012f;
         AddBox(metalParts, new Vector3(0f, HoleTop + bar * 0.5f, frameZ), new Vector3(HoleWidth + bar * 2f, bar, 0.03f));       // top
         AddBox(metalParts, new Vector3(0f, HoleBottom - bar * 0.5f, frameZ), new Vector3(HoleWidth + bar * 2f, bar, 0.03f));    // bottom
-        float sideH = holeH + bar * 2f;
-        float sideY = HoleBottom - bar + sideH * 0.5f;
+        float sideH = holeH - 0.002f;
+        float sideY = HoleBottom + holeH * 0.5f;
         AddBox(metalParts, new Vector3(-(halfW + bar * 0.5f), sideY, frameZ), new Vector3(bar, sideH, 0.03f));                  // left
         AddBox(metalParts, new Vector3((halfW + bar * 0.5f), sideY, frameZ), new Vector3(bar, sideH, 0.03f));                   // right
 
@@ -194,8 +194,8 @@ public class VentHideSpot : MonoBehaviour
         const float rail = 0.04f;
         AddBox(flapParts, new Vector3(0f, -rail * 0.5f, 0f), new Vector3(fw, rail, 0.02f));                      // top rail
         AddBox(flapParts, new Vector3(0f, -fh + rail * 0.5f, 0f), new Vector3(fw, rail, 0.02f));                 // bottom rail
-        AddBox(flapParts, new Vector3(-(fw * 0.5f - rail * 0.5f), -fh * 0.5f, 0f), new Vector3(rail, fh, 0.02f));// left
-        AddBox(flapParts, new Vector3((fw * 0.5f - rail * 0.5f), -fh * 0.5f, 0f), new Vector3(rail, fh, 0.02f)); // right
+        AddBox(flapParts, new Vector3(-(fw * 0.5f - rail * 0.5f), -fh * 0.5f, 0f), new Vector3(rail, fh - rail * 2f - 0.002f, 0.02f));// left
+        AddBox(flapParts, new Vector3((fw * 0.5f - rail * 0.5f), -fh * 0.5f, 0f), new Vector3(rail, fh - rail * 2f - 0.002f, 0.02f)); // right
         AddBox(flapParts, new Vector3(0f, -fh * 0.34f, 0f), new Vector3(fw, 0.016f, 0.014f));                    // cross bars
         AddBox(flapParts, new Vector3(0f, -fh * 0.67f, 0f), new Vector3(fw, 0.016f, 0.014f));
 

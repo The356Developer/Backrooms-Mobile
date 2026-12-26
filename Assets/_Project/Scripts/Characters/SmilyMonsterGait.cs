@@ -139,6 +139,17 @@ public class SmilyMonsterGait : MonoBehaviour
         gaitWeight = 1f;
     }
 
+    /// <summary>
+    /// Clears kill-maul state when the player revives via rewarded ad.
+    /// </summary>
+    public void ResetKillJumpscare()
+    {
+        isKillMauling = false;
+        killMaulTimer = 0f;
+        killTargetCam = null;
+        isPouncing = false;
+    }
+
     private void Awake()
     {
         ResolveBones();

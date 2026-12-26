@@ -22,7 +22,7 @@ public class Level94HouseTeleporter : MonoBehaviour
 
     [Header("House Detection")]
     [Tooltip("Tag or prefix used to find houses in the scene.")]
-    public string housesContainerName = "LEVEL 94 Houses (Randomized)";
+    public string housesContainerName = "LEVEL 94 Neighborhood";
     [Tooltip("Half-extents of the house interior bounding box (in meters).")]
     public Vector3 houseInteriorHalfExtents = new Vector3(3.25f, 2.25f, 3.0f);
     public Vector3 houseInteriorCenterOffset = new Vector3(0f, 2.0f, 0.5f);
@@ -101,7 +101,14 @@ public class Level94HouseTeleporter : MonoBehaviour
             }
         }
 
-        Debug.Log($"[HouseTeleporter] Registered {registeredHouses.Count} suburban houses for spatial teleportation.");
+        // Auto-detect and protect Exit House if not yet registered
+        if (exitHouseTransform == null)
+        {
+            GameObject exitObj = GameObject.Find("House_Exit_Target");
+            if (exitObj != null) exitHouseTransform = exitObj.transform;
+        }
+
+        Debug.Log($"[HouseTeleporter] Registered {registeredHouses.Count} suburban houses for spatial teleportation (Exit House: {(exitHouseTransform != null ? exitHouseTransform.name : "None")}).");
     }
 
     private void Update()
@@ -126,13 +133,34 @@ public class Level94HouseTeleporter : MonoBehaviour
             }
             else
             {
-                // Lingering inside house: accumulate timer
-                currentStayTimer += Time.deltaTime;
                 isInsideHouse = true;
 
-                if (currentStayTimer >= requiredStayDuration)
+                // Stabilize spatial displacement inside Exit House: player is allowed to explore and reach the exit portal without being teleported away
+                if (exitHouseTransform != null && currentHouse == exitHouseTransform)
                 {
-                    ExecuteSmartTeleport();
+                    currentStayTimer = 0f;
+                    return;
+                }
+
+                // Pause displacement timer and teleportation while Agatha is actively invading this house
+                bool agathaInvading = AgathaAI.Instance != null &&
+                    (AgathaAI.Instance.currentState == AgathaAI.AgathaState.KnockingAtDoor ||
+                     AgathaAI.Instance.currentState == AgathaAI.AgathaState.InfiltratingHouse ||
+                     AgathaAI.Instance.currentState == AgathaAI.AgathaState.SearchingHouse ||
+                     AgathaAI.Instance.currentState == AgathaAI.AgathaState.LeavingHouse ||
+                     AgathaAI.Instance.currentState == AgathaAI.AgathaState.JumpscareAttack);
+
+                bool inLocker = PlayerLockerController.IsInLocker || PlayerLockerController.HasControl;
+
+                if (!agathaInvading && !inLocker)
+                {
+                    // Lingering inside house: accumulate timer
+                    currentStayTimer += Time.deltaTime;
+
+                    if (currentStayTimer >= requiredStayDuration)
+                    {
+                        ExecuteSmartTeleport();
+                    }
                 }
             }
         }
@@ -149,23 +177,32 @@ public class Level94HouseTeleporter : MonoBehaviour
     }
 
     /// <summary>
+    /// Authoritative check matching the house's inner wall colliders (x: ±2.38m, z: -4.92m..-0.18m, y: -0.25m..4.35m).
+    /// Excludes the porch and front doorway threshold so standing outside at the door never counts as inside.
+    /// </summary>
+    public static bool IsPointStrictlyInsideHouse(Transform house, Vector3 worldPos)
+    {
+        if (house == null) return false;
+        Vector3 localPos = house.InverseTransformPoint(worldPos);
+        return Mathf.Abs(localPos.x) <= 2.38f &&
+               localPos.z >= -4.92f && localPos.z <= -0.18f &&
+               localPos.y >= -0.25f && localPos.y <= 4.35f;
+    }
+
+    /// <summary>
     /// Checks all registered houses to see if the player is inside one of them.
     /// </summary>
-    private Transform FindHouseContainingPlayer()
+    public Transform FindHouseContainingPlayer()
     {
+        if (player == null) return null;
         Vector3 playerPos = player.position;
 
         foreach (var house in registeredHouses)
         {
             if (house == null) continue;
-
-            // Compute local position of player relative to house
-            Vector3 localPos = house.InverseTransformPoint(playerPos);
-            Vector3 diff = localPos - houseInteriorCenterOffset;
-
-            if (Mathf.Abs(diff.x) <= houseInteriorHalfExtents.x &&
-                Mathf.Abs(diff.z) <= houseInteriorHalfExtents.z &&
-                diff.y >= -0.5f && diff.y <= houseInteriorHalfExtents.y * 2f)
+            // Fast distance reject before matrix inverse transform
+            if ((house.position - playerPos).sqrMagnitude > 144f) continue;
+            if (IsPointStrictlyInsideHouse(house, playerPos))
             {
                 return house;
             }
@@ -175,11 +212,26 @@ public class Level94HouseTeleporter : MonoBehaviour
     }
 
     /// <summary>
+    /// Static helper to query if player is currently inside any suburban house.
+    /// </summary>
+    public static bool IsPlayerInsideAnyHouse()
+    {
+        if (Instance != null && Instance.isInsideHouse) return true;
+        if (Instance != null && Instance.player != null)
+        {
+            return Instance.FindHouseContainingPlayer() != null;
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Intelligently teleports the player to another house without changing their relative room perspective.
     /// </summary>
     public void ExecuteSmartTeleport()
     {
+        if (PlayerLockerController.IsInLocker || PlayerLockerController.HasControl) return;
         if (currentHouse == null || registeredHouses.Count <= 1) return;
+        if (exitHouseTransform != null && currentHouse == exitHouseTransform) return;
 
         // Collect destination candidates (exclude current house and exclude exit house)
         List<Transform> candidates = new List<Transform>();
@@ -221,7 +273,14 @@ public class Level94HouseTeleporter : MonoBehaviour
 
         // Map local relative position inside current house to target house
         Vector3 playerLocalPos = currentHouse.InverseTransformPoint(player.position);
+        playerLocalPos.y = Mathf.Max(playerLocalPos.y, 0.08f);
         Vector3 targetWorldPos = targetHouse.TransformPoint(playerLocalPos);
+
+        // Snap cleanly onto target house floor surface if terrain/house heights differ slightly
+        if (Physics.Raycast(targetWorldPos + Vector3.up * 0.65f, Vector3.down, out RaycastHit floorHit, 2.2f, ~(1 << 8), QueryTriggerInteraction.Ignore))
+        {
+            targetWorldPos.y = floorHit.point.y + 0.05f;
+        }
 
         // Perform safe teleport
         if (playerCc != null) playerCc.enabled = false;
@@ -233,6 +292,11 @@ public class Level94HouseTeleporter : MonoBehaviour
         {
             player.rotation = Quaternion.Euler(0f, player.eulerAngles.y + deltaYaw, 0f);
         }
+
+        Physics.SyncTransforms();
+
+        var fpc = player.GetComponent<StarterAssets.FirstPersonController>();
+        if (fpc != null) fpc.ResetMotionState();
 
         if (playerCc != null) playerCc.enabled = true;
 

@@ -77,6 +77,7 @@ public class HousePrologueDirector : MonoBehaviour
     private Label promptKeyLabel;
     private Label promptActionLabel;
     private VisualElement fadeOverlay;
+    private Label wakeObjectiveLabel;
 
     // Transition Audio
     private AudioSource DirectorAudio;
@@ -496,17 +497,17 @@ public class HousePrologueDirector : MonoBehaviour
         // 2. Ceiling (Textured ceiling tiles)
         CreateBox("HouseCeiling", new Vector3(0f, h + 0.1f, 0f), new Vector3(w, 0.2f, d), ceilingMat, true);
 
-        // 3. Outer Walls (Textured wallpaper)
-        CreateBox("Wall_North", new Vector3(0f, h * 0.5f, d * 0.5f), new Vector3(w, h, 0.2f), wallMat, false);
-        CreateBox("Wall_South", new Vector3(0f, h * 0.5f, -d * 0.5f), new Vector3(w, h, 0.2f), wallMat, false);
-        CreateBox("Wall_West", new Vector3(-w * 0.5f, h * 0.5f, 0f), new Vector3(0.2f, h, d), wallMat, false);
-        CreateBox("Wall_East", new Vector3(w * 0.5f, h * 0.5f, 0f), new Vector3(0.2f, h, d), wallMat, false);
+        // 3. Outer Walls (inset West/East between North/South to eliminate corner Z-fighting)
+        CreateBox("Wall_North", new Vector3(0f, h * 0.5f, d * 0.5f), new Vector3(w + 0.2f, h, 0.2f), wallMat, false);
+        CreateBox("Wall_South", new Vector3(0f, h * 0.5f, -d * 0.5f), new Vector3(w + 0.2f, h, 0.2f), wallMat, false);
+        CreateBox("Wall_West", new Vector3(-w * 0.5f, h * 0.5f, 0f), new Vector3(0.2f, h, d - 0.204f), wallMat, false);
+        CreateBox("Wall_East", new Vector3(w * 0.5f, h * 0.5f, 0f), new Vector3(0.2f, h, d - 0.204f), wallMat, false);
 
-        // 4. Room Divider with Doorway Opening
-        // Left section (2.8m wide)
-        CreateBox("Divider_Left", new Vector3(-3.4f, h * 0.5f, 0.0f), new Vector3(2.8f, h, 0.15f), wallMat, false);
-        // Right section (4.6m wide)
-        CreateBox("Divider_Right", new Vector3(2.5f, h * 0.5f, 0.0f), new Vector3(4.6f, h, 0.15f), wallMat, false);
+        // 4. Room Divider with Doorway Opening (inset from outer walls to avoid coplanar overlap)
+        // Left section
+        CreateBox("Divider_Left", new Vector3(-3.35f, h * 0.5f, 0.0f), new Vector3(2.70f, h, 0.15f), wallMat, false);
+        // Right section
+        CreateBox("Divider_Right", new Vector3(2.45f, h * 0.5f, 0.0f), new Vector3(4.50f, h, 0.15f), wallMat, false);
         // Doorway header above opening (X from -2.0m to +0.2m = 2.2m wide walk-through doorway)
         CreateBox("Divider_Header", new Vector3(-0.9f, 2.6f, 0.0f), new Vector3(2.2f, 0.8f, 0.15f), wallMat, false);
 
@@ -809,8 +810,8 @@ public class HousePrologueDirector : MonoBehaviour
         }
         else
         {
-            // Player starts standing in living room facing CRT TV
-            standingPos = new Vector3(0.5f, houseFloorY + 0.15f, 1.15f);
+            // Player starts standing in living room facing CRT TV (respecting houseRootOffset)
+            standingPos = new Vector3(houseRootOffset.x + 0.5f, houseFloorY + 0.15f, houseRootOffset.z + 1.15f);
             playerTransform.rotation = Quaternion.LookRotation(Vector3.forward, Vector3.up);
         }
 
@@ -892,6 +893,37 @@ public class HousePrologueDirector : MonoBehaviour
         });
         uiRoot.Add(promptCard);
 
+        // 3. Level 0 Wake-Up Objective Text ("YOU HAVE TO FIND THE EXIT")
+        VisualElement wakeContainer = new VisualElement();
+        wakeContainer.pickingMode = PickingMode.Ignore;
+        wakeContainer.style.position = Position.Absolute;
+        wakeContainer.style.left = 0f;
+        wakeContainer.style.right = 0f;
+        wakeContainer.style.top = Length.Percent(42f);
+        wakeContainer.style.alignItems = Align.Center;
+        wakeContainer.style.justifyContent = Justify.Center;
+        uiRoot.Add(wakeContainer);
+
+        wakeObjectiveLabel = new Label("YOU HAVE TO FIND THE EXIT");
+        wakeObjectiveLabel.pickingMode = PickingMode.Ignore;
+        Font monoFont = Resources.Load<Font>("Fonts/RobotoMono-Regular");
+        if (monoFont != null) wakeObjectiveLabel.style.unityFontDefinition = new StyleFontDefinition(monoFont);
+        wakeObjectiveLabel.style.fontSize = 36f;
+        wakeObjectiveLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
+        wakeObjectiveLabel.style.letterSpacing = 8f;
+        wakeObjectiveLabel.style.color = new Color(0.95f, 0.92f, 0.55f, 1f);
+        wakeObjectiveLabel.style.backgroundColor = new Color(0.03f, 0.04f, 0.02f, 0.72f);
+        wakeObjectiveLabel.style.paddingLeft = 26f;
+        wakeObjectiveLabel.style.paddingRight = 26f;
+        wakeObjectiveLabel.style.paddingTop = 14f;
+        wakeObjectiveLabel.style.paddingBottom = 14f;
+        wakeObjectiveLabel.style.borderLeftWidth = 3f;
+        wakeObjectiveLabel.style.borderLeftColor = new Color(0.95f, 0.92f, 0.55f, 0.9f);
+        wakeObjectiveLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
+        wakeObjectiveLabel.style.opacity = 0f;
+        wakeObjectiveLabel.style.display = DisplayStyle.None;
+        wakeContainer.Add(wakeObjectiveLabel);
+
         // Fade in from black over 2.5 seconds
         StartCoroutine(InitialHouseFadeIn());
     }
@@ -913,6 +945,12 @@ public class HousePrologueDirector : MonoBehaviour
     private void Update()
     {
         if (!isPrologueActive || isSleeping || playerTransform == null) return;
+
+        if (PauseMenuController.IsPaused || GameOverController.IsGameOver || VictoryController.IsGameWon)
+        {
+            SetPrompt(false);
+            return;
+        }
 
         // Safety rescue: if the player ever drops below the house floor during the prologue, immediately restore them inside the house
         float houseFloorY = houseRoot != null ? houseRoot.transform.position.y : houseRootOffset.y;
@@ -1333,27 +1371,50 @@ public class HousePrologueDirector : MonoBehaviour
         isPrologueActive = false;
 
         // 7. Waking up in Backrooms: slowly open eyes from black (fade from 1.0 to 0.0)
+        // and show "YOU HAVE TO FIND THE EXIT" fading in and back out as the camera raises.
         elapsed = 0f;
-        const float wakeDur = 3.2f;
+        const float wakeDur = 3.8f;
         if (playerFpc != null)
         {
             playerFpc.SetPitch(-55f); // Looking down at the damp carpet
             playerFpc.enabled = true;
         }
 
+        if (wakeObjectiveLabel != null)
+        {
+            wakeObjectiveLabel.style.opacity = 0f;
+            wakeObjectiveLabel.style.display = DisplayStyle.Flex;
+        }
+
         while (elapsed < wakeDur)
         {
             elapsed += Time.deltaTime;
-            fadeOverlay.style.opacity = Mathf.Lerp(1f, 0f, elapsed / wakeDur);
+            float norm = Mathf.Clamp01(elapsed / wakeDur);
+            fadeOverlay.style.opacity = Mathf.Lerp(1f, 0f, Mathf.Clamp01(norm * 1.25f));
+
+            if (wakeObjectiveLabel != null)
+            {
+                float textAlpha;
+                if (norm < 0.35f) textAlpha = norm / 0.35f;
+                else if (norm < 0.65f) textAlpha = 1f;
+                else textAlpha = 1f - ((norm - 0.65f) / 0.35f);
+                wakeObjectiveLabel.style.opacity = Mathf.Clamp01(textAlpha);
+            }
+
             // Slowly raise head
             if (playerFpc != null)
             {
-                playerFpc.SetPitch(Mathf.Lerp(-55f, 0f, elapsed / wakeDur));
+                playerFpc.SetPitch(Mathf.Lerp(-55f, 0f, norm));
             }
             yield return null;
         }
 
         fadeOverlay.style.opacity = 0f;
+        if (wakeObjectiveLabel != null)
+        {
+            wakeObjectiveLabel.style.opacity = 0f;
+            wakeObjectiveLabel.style.display = DisplayStyle.None;
+        }
 
         // Destroy prologue HUD
         if (uiDoc != null) Destroy(uiDoc.gameObject);

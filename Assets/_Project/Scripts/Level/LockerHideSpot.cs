@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Unity.AI.Navigation;
 using UnityEngine;
+using UnityEngine.AI;
 
 /// <summary>
 /// A tall Backrooms storage locker / wardrobe cabinet where the player can hide from the monster.
@@ -43,14 +44,60 @@ public class LockerHideSpot : MonoBehaviour
         }
     }
 
+    private void Awake()
+    {
+        EnsureBindings();
+    }
+
     private void OnEnable()
     {
         if (!All.Contains(this)) All.Add(this);
+        EnsureBindings();
     }
 
     private void OnDisable()
     {
         All.Remove(this);
+    }
+
+    private void EnsureBindings()
+    {
+        Transform body = transform.Find("LockerBody");
+        if (body != null)
+        {
+            body.localPosition = Vector3.zero;
+            body.localRotation = Quaternion.identity;
+        }
+
+        if (doorPivot == null)
+        {
+            doorPivot = transform.Find("LockerDoorPivot");
+        }
+
+        if (doorPivot != null)
+        {
+            Transform doorMesh = doorPivot.Find("LockerDoorMesh");
+            if (doorMesh != null)
+            {
+                doorMesh.localPosition = Vector3.zero;
+                doorMesh.localRotation = Quaternion.identity;
+                if (doorCollider == null) doorCollider = doorMesh.GetComponent<BoxCollider>();
+            }
+        }
+
+        if (audioSource == null)
+        {
+            audioSource = GetComponent<AudioSource>();
+            if (audioSource == null)
+            {
+                audioSource = gameObject.AddComponent<AudioSource>();
+                audioSource.playOnAwake = false;
+                audioSource.spatialBlend = 0.85f;
+                audioSource.minDistance = 1.5f;
+                audioSource.maxDistance = 16.0f;
+                audioSource.rolloffMode = AudioRolloffMode.Linear;
+            }
+        }
     }
 
     // =========================================================================
@@ -69,9 +116,17 @@ public class LockerHideSpot : MonoBehaviour
         spot.Build(exteriorOverride != null ? exteriorOverride : DoorMaterials.LockerMetal,
                    interiorOverride != null ? interiorOverride : DoorMaterials.LockerInterior);
 
-        // Keep NavMesh clear around the locker
+        // Carve NavMesh around the locker so monsters cannot walk through it
         NavMeshModifier mod = go.AddComponent<NavMeshModifier>();
-        mod.ignoreFromBuild = true;
+        mod.ignoreFromBuild = false;
+        mod.overrideArea = true;
+        mod.area = 1; // Not Walkable
+
+        NavMeshObstacle obstacle = go.AddComponent<NavMeshObstacle>();
+        obstacle.shape = NavMeshObstacleShape.Box;
+        obstacle.center = new Vector3(0f, LockerHeight * 0.5f, 0f);
+        obstacle.size = new Vector3(LockerWidth, LockerHeight, LockerDepth);
+        obstacle.carving = true;
 
         return spot;
     }
@@ -90,12 +145,12 @@ public class LockerHideSpot : MonoBehaviour
         // ---------- 1. Static Locker Cabinet Body ----------
         List<CombineInstance> bodyParts = new List<CombineInstance>();
 
-        // Floor base
-        AddBox(bodyParts, new Vector3(0f, wallT * 0.5f, centerZ), new Vector3(w, wallT, d));
+        // Floor base (inset X/Z slightly to avoid coplanar Z-fighting with side/back walls)
+        AddBox(bodyParts, new Vector3(0f, wallT * 0.5f, centerZ + wallT * 0.5f), new Vector3(w - wallT * 2f - 0.002f, wallT, d - wallT - 0.002f));
         // Roof top
-        AddBox(bodyParts, new Vector3(0f, h - wallT * 0.5f, centerZ), new Vector3(w, wallT, d));
-        // Back wall
-        AddBox(bodyParts, new Vector3(0f, halfH, -d * 0.5f + wallT * 0.5f), new Vector3(w, h, wallT));
+        AddBox(bodyParts, new Vector3(0f, h - wallT * 0.5f, centerZ + wallT * 0.5f), new Vector3(w - wallT * 2f - 0.002f, wallT, d - wallT - 0.002f));
+        // Back wall (inset X slightly between left & right side walls)
+        AddBox(bodyParts, new Vector3(0f, halfH, -d * 0.5f + wallT * 0.5f), new Vector3(w - wallT * 2f - 0.002f, h, wallT));
         // Left side wall
         AddBox(bodyParts, new Vector3(-halfW + wallT * 0.5f, halfH, centerZ), new Vector3(wallT, h, d));
         // Right side wall
@@ -121,10 +176,10 @@ public class LockerHideSpot : MonoBehaviour
         const float rail = 0.065f;
         float dHalfH = dh * 0.5f;
 
-        // Top rail
-        AddBox(doorParts, new Vector3(dw * 0.5f, dh - rail * 0.5f, 0f), new Vector3(dw, rail, dt));
+        // Top rail (between left & right rails to prevent corner Z-fighting)
+        AddBox(doorParts, new Vector3(dw * 0.5f, dh - rail * 0.5f, 0f), new Vector3(dw - rail * 2f - 0.002f, rail, dt));
         // Bottom rail
-        AddBox(doorParts, new Vector3(dw * 0.5f, rail * 0.5f, 0f), new Vector3(dw, rail, dt));
+        AddBox(doorParts, new Vector3(dw * 0.5f, rail * 0.5f, 0f), new Vector3(dw - rail * 2f - 0.002f, rail, dt));
         // Left rail (near hinge)
         AddBox(doorParts, new Vector3(rail * 0.5f, dHalfH, 0f), new Vector3(rail, dh, dt));
         // Right rail (latch side)

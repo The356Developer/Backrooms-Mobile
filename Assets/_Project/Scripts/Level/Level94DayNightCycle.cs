@@ -4,15 +4,15 @@ using UnityEngine.Rendering.Universal;
 
 /// <summary>
 /// Controls the Day/Night cycle for Backrooms Level 94 ("Motion"):
-/// - Daytime duration: 1 minute (60 seconds).
-/// - Nighttime duration: 2 minutes (120 seconds).
+/// - Daytime duration: 30 seconds.
+/// - Nighttime duration: 1 minute (60 seconds).
 /// - Rare paranormal event: when the character blinks during daylight, a rare roll can instantly plunge
 ///   the world into night while the eyelids are sealed shut, so opening the eyes reveals a pitch-dark,
 ///   foggy nocturnal horror environment with torchlight.
 /// - During night, blinking does NOT trigger any random night events.
-/// - Dense claustrophobic nocturnal fog (8m to 45m).
+/// - Dense claustrophobic nocturnal fog (0.5m to 16m).
 /// - Character torchlight (Flashlight like Level 0) automatically activates at night so player can survive.
-/// - Stalker entities (Agatha) spawn and stalk during the night.
+/// - Stalker entities (Agatha) spawn and stalk during the night with double speed outside.
 /// </summary>
 public class Level94DayNightCycle : MonoBehaviour
 {
@@ -31,12 +31,12 @@ public class Level94DayNightCycle : MonoBehaviour
     }
 
     [Header("Phase Timing")]
-    [Tooltip("Day duration in seconds (default 60s = 1 min).")]
-    public float dayDuration = 60f;
-    [Tooltip("Night duration in seconds (default 60s = 1 min).")]
+    [Tooltip("Day duration in seconds (30s).")]
+    public float dayDuration = 30f;
+    [Tooltip("Night duration in seconds (60s = 1 min).")]
     public float nightDuration = 60f;
     [Tooltip("Smooth transition duration between day and night in seconds.")]
-    public float transitionDuration = 6f;
+    public float transitionDuration = 4f;
 
     // Backward compatibility properties
     public float cycleDuration
@@ -66,28 +66,38 @@ public class Level94DayNightCycle : MonoBehaviour
     public Light sunLight;
     public Color daySunColor = new Color(1.0f, 0.96f, 0.90f);
     public Color sunsetSunColor = new Color(1.0f, 0.48f, 0.20f);
-    public Color nightMoonColor = Color.black;
+    public Color nightMoonColor = new Color(0.42f, 0.54f, 0.78f); // Eerie pale moonlight
     public float daySunIntensity = 1.35f;
-    public float nightMoonIntensity = 0.0f; // Absolute pitch black; torchlight required to see anything
+    public float nightMoonIntensity = 0.24f; // Soft moonlight so landscape and silhouettes are visible
 
     [Header("Liminal Skybox")]
     public Material skyboxMaterial;
     public Color daySkyTint = new Color(0.20f, 0.55f, 0.95f);
     public Color duskSkyTint = new Color(0.85f, 0.40f, 0.20f);
-    public Color nightSkyTint = Color.black;
+    public Color nightSkyTint = new Color(0.04f, 0.06f, 0.12f); // Deep nocturnal indigo
 
     public Color dayGroundColor = new Color(0.60f, 0.75f, 0.92f);
     public Color duskGroundColor = new Color(0.35f, 0.18f, 0.12f);
-    public Color nightGroundColor = Color.black;
+    public Color nightGroundColor = new Color(0.03f, 0.04f, 0.07f);
 
     [Header("Dynamic Fog (Nocturnal Foggy Environment)")]
     public Color dayFogColor = new Color(0.68f, 0.82f, 0.98f);
     public Color duskFogColor = new Color(0.55f, 0.30f, 0.20f);
-    public Color nightFogColor = Color.black; // Terrifying pitch-black void
-    public float dayFogStart = 120f;
-    public float dayFogEnd = 650f;
-    public float nightFogStart = 0.5f; // Hugs the player immediately
-    public float nightFogEnd = 8.0f;   // Total pitch blackness past 8 meters
+    public Color nightFogColor = new Color(0.035f, 0.045f, 0.075f); // Eerie nocturnal dark mist
+    public float dayFogStart = 20f;
+    public float dayFogEnd = 76f;
+    [Tooltip("Fog visibility distance outside at night: visible near-view up to 4.5m, mist rolls in to 26m.")]
+    public float nightFogStart = 4.5f;
+    public float nightFogEnd = 26.0f;
+    [Tooltip("When player is sheltered inside a house, interior fog clears just enough for the 5m room without clearing outdoor mist.")]
+    public float indoorFogStart = 6.5f;
+    public float indoorFogEnd = 28.0f;
+
+    [Header("Survival Warnings & Shelter Alerts")]
+    public bool enableShelterWarnings = false;
+    private bool wasInsideHousePreviousFrame = false;
+    private bool hasWarnedDusk = false;
+    private bool hasWarnedNight = false;
 
     [Header("Horror Night Atmosphere Audio & Heartbeat")]
     public bool enableNightHorrorAudio = true;
@@ -98,6 +108,12 @@ public class Level94DayNightCycle : MonoBehaviour
     private AudioSource dayMusicAudioSource;
     private AudioSource heartbeatAudioSource;
     private AudioClip proceduralHeartbeatClip;
+    private float lastAppliedNightBlend = -1f;
+    private float lastAppliedIndoorBlend = -1f;
+    private int lastAppliedQualityLevel = -1;
+    private float lastNightAudioVol = -1f;
+    private float lastDayAudioVol = -1f;
+    private float lastHorrorWeight = -1f;
     private float heartbeatTimer = 0f;
 
     [Header("URP Horror Post-Processing")]
@@ -123,6 +139,9 @@ public class Level94DayNightCycle : MonoBehaviour
     private Light[] cachedStreetlights;
     private bool lightsAreOn = false;
     private Flashlight cachedPlayerFlashlight;
+    private float indoorAtmosphereBlend = 0f;
+    private Transform cachedIndoorHouse;
+    private BackroomsDoor cachedIndoorDoor;
 
     private void Awake()
     {
@@ -148,6 +167,7 @@ public class Level94DayNightCycle : MonoBehaviour
 
         CacheNightLights();
         SetupNightAudio();
+        EnsureApparitionsComponent();
     }
 
     private void OnEnable()
@@ -173,13 +193,27 @@ public class Level94DayNightCycle : MonoBehaviour
         CacheNightLights();
         EnsureAgathaReference();
 
-        // Start in Daytime
+        // Start in Daytime (enforce comfortable fog & moonlight values even if old scene values were serialized)
+        dayFogStart = Mathf.Clamp(dayFogStart, 16f, 28f);
+        dayFogEnd = Mathf.Clamp(dayFogEnd, 60f, 88f);
+        nightFogStart = Mathf.Max(4.0f, nightFogStart);
+        nightFogEnd = Mathf.Max(24.0f, nightFogEnd);
+        indoorFogStart = Mathf.Clamp(indoorFogStart, 5.5f, 12.0f);
+        indoorFogEnd = Mathf.Clamp(indoorFogEnd, 24.0f, 34.0f);
+        nightMoonIntensity = Mathf.Max(0.22f, nightMoonIntensity);
+        if (nightMoonColor.maxColorComponent < 0.25f) nightMoonColor = new Color(0.42f, 0.54f, 0.78f);
+        if (nightFogColor.maxColorComponent < 0.02f) nightFogColor = new Color(0.035f, 0.045f, 0.075f);
+        if (nightSkyTint.maxColorComponent < 0.03f) nightSkyTint = new Color(0.04f, 0.06f, 0.12f);
+        if (nightGroundColor.maxColorComponent < 0.02f) nightGroundColor = new Color(0.03f, 0.04f, 0.07f);
+        enableShelterWarnings = false;
+
         currentPhase = Phase.Day;
         currentPhaseTimer = 0f;
         ApplyPhaseBlend(0f); // 0 = full Day, 1 = full Night
 
         // Ensure Agatha is initial-despawned for daytime
         DeactivateNightHorrorAndAgatha();
+        ToggleNightLights(false);
     }
 
     private void SetupNightAudio()
@@ -277,42 +311,43 @@ public class Level94DayNightCycle : MonoBehaviour
             VolumeProfile profile = ScriptableObject.CreateInstance<VolumeProfile>();
             profile.name = "NightHorrorProfile";
 
-            // 1. Heavy claustrophobic vignette
+            // 1. Moderate atmospheric vignette
             if (!profile.TryGet(out vignetteEffect))
             {
                 vignetteEffect = profile.Add<Vignette>(true);
             }
             vignetteEffect.active = true;
             vignetteEffect.color.Override(Color.black);
-            vignetteEffect.intensity.Override(0.65f);
-            vignetteEffect.smoothness.Override(0.48f);
+            vignetteEffect.intensity.Override(0.38f);
+            vignetteEffect.smoothness.Override(0.45f);
 
-            // 2. Gritty VHS / found-footage film grain
+            // 2. Gritty VHS / found-footage film grain (skip on mobile Performance/Balanced tiers)
+            bool enableFullNightFX = !PlatformUtils.IsMobile || GameSettings.QualityLevel >= 2;
             if (!profile.TryGet(out filmGrainEffect))
             {
                 filmGrainEffect = profile.Add<FilmGrain>(true);
             }
-            filmGrainEffect.active = true;
+            filmGrainEffect.active = enableFullNightFX;
             filmGrainEffect.type.Override(FilmGrainLookup.Medium1);
-            filmGrainEffect.intensity.Override(0.50f);
+            filmGrainEffect.intensity.Override(0.35f);
             filmGrainEffect.response.Override(0.85f);
 
-            // 3. Bleak desaturation and deep contrast
+            // 3. Bleak desaturation and deep contrast with clear visibility
             if (!profile.TryGet(out colorAdjustmentsEffect))
             {
                 colorAdjustmentsEffect = profile.Add<ColorAdjustments>(true);
             }
             colorAdjustmentsEffect.active = true;
-            colorAdjustmentsEffect.saturation.Override(-50f); // Drained, colorless dread
-            colorAdjustmentsEffect.contrast.Override(40f);    // Stark harsh shadows
-            colorAdjustmentsEffect.postExposure.Override(-2.5f); // Crushes any gray ambient into pure pitch black!
+            colorAdjustmentsEffect.saturation.Override(-35f); // Subtle drained dread without complete pitch
+            colorAdjustmentsEffect.contrast.Override(22f);    // Crisp shadows without harsh pitch crush
+            colorAdjustmentsEffect.postExposure.Override(-0.35f); // Clear small view preserved
 
-            // 4. Subtle lens aberration
+            // 4. Subtle lens aberration (skip on mobile Performance/Balanced tiers)
             if (!profile.TryGet(out chromaticAberrationEffect))
             {
                 chromaticAberrationEffect = profile.Add<ChromaticAberration>(true);
             }
-            chromaticAberrationEffect.active = true;
+            chromaticAberrationEffect.active = enableFullNightFX;
             chromaticAberrationEffect.intensity.Override(0.35f);
 
             horrorVolume.profile = profile;
@@ -385,7 +420,11 @@ public class Level94DayNightCycle : MonoBehaviour
         ApplyPhaseBlend(1.0f); // Full night atmosphere immediately
         ToggleNightLights(true);
 
-        EnsurePlayerTorchlight(true);
+        bool isInside = Level94HouseTeleporter.Instance != null && Level94HouseTeleporter.Instance.isInsideHouse;
+        if (!isInside)
+        {
+            EnsurePlayerTorchlight(true);
+        }
         ActivateNightHorrorAndAgatha();
 
         OnNightStarted?.Invoke();
@@ -427,6 +466,8 @@ public class Level94DayNightCycle : MonoBehaviour
         {
             case Phase.Day:
                 ApplyPhaseBlend(0f);
+                hasWarnedDusk = false;
+                hasWarnedNight = false;
                 if (currentPhaseTimer >= dayDuration)
                 {
                     currentPhase = Phase.DuskTransition;
@@ -442,7 +483,11 @@ public class Level94DayNightCycle : MonoBehaviour
                     currentPhase = Phase.Night;
                     currentPhaseTimer = 0f;
                     IsNightActive = true;
-                    EnsurePlayerTorchlight(true);
+                    bool isInside = Level94HouseTeleporter.Instance != null && Level94HouseTeleporter.Instance.isInsideHouse;
+                    if (!isInside)
+                    {
+                        EnsurePlayerTorchlight(true);
+                    }
                     ActivateNightHorrorAndAgatha();
                     OnNightStarted?.Invoke();
                 }
@@ -451,6 +496,7 @@ public class Level94DayNightCycle : MonoBehaviour
             case Phase.Night:
                 ApplyPhaseBlend(1.0f);
                 UpdateHeartbeat();
+                CheckHouseShelterState();
                 if (currentPhaseTimer >= nightDuration)
                 {
                     currentPhase = Phase.DawnTransition;
@@ -476,6 +522,18 @@ public class Level94DayNightCycle : MonoBehaviour
     private void UpdateHeartbeat()
     {
         if (!enableNightHeartbeat || heartbeatAudioSource == null || proceduralHeartbeatClip == null) return;
+
+        // While inside a bright, comfortable house, mute the heartbeat unless Agatha is actively chasing/invading!
+        bool isInside = Level94HouseTeleporter.Instance != null && Level94HouseTeleporter.Instance.isInsideHouse;
+        bool agathaThreatInside = agathaAI != null && agathaInstance != null && agathaInstance.activeInHierarchy &&
+                                  (agathaAI.currentState == AgathaAI.AgathaState.ChasingPlayer ||
+                                   agathaAI.currentState == AgathaAI.AgathaState.InfiltratingHouse ||
+                                   agathaAI.currentState == AgathaAI.AgathaState.SearchingHouse ||
+                                   agathaAI.currentState == AgathaAI.AgathaState.KnockingAtDoor);
+        if (isInside && !agathaThreatInside)
+        {
+            return;
+        }
 
         // Accelerate heartbeat if Agatha is close or chasing
         float beatInterval = 1.15f; // ~52 BPM baseline dread
@@ -516,86 +574,167 @@ public class Level94DayNightCycle : MonoBehaviour
         float nightFactor = nightBlend;
         float duskFactor = Mathf.Clamp01(1.0f - Mathf.Abs(nightBlend - 0.5f) * 2.5f);
 
-        // 0. URP Horror Post-Processing Volume weight
+        bool isInside = Level94HouseTeleporter.Instance != null && Level94HouseTeleporter.Instance.isInsideHouse;
+
+        bool doorIsClosed = false;
+        if (isInside && Level94HouseTeleporter.Instance.currentHouse != null)
+        {
+            Transform curHouse = Level94HouseTeleporter.Instance.currentHouse;
+            if (cachedIndoorHouse != curHouse)
+            {
+                cachedIndoorHouse = curHouse;
+                cachedIndoorDoor = curHouse.GetComponentInChildren<BackroomsDoor>();
+            }
+            doorIsClosed = cachedIndoorDoor == null || !cachedIndoorDoor.IsOpen;
+        }
+        else if (!isInside)
+        {
+            cachedIndoorHouse = null;
+            cachedIndoorDoor = null;
+        }
+
+        float targetIndoor = isInside ? (doorIsClosed ? 1.0f : 0.30f) : 0.0f;
+        indoorAtmosphereBlend = Mathf.MoveTowards(indoorAtmosphereBlend, targetIndoor, Time.deltaTime * 2.5f);
+
+        int currentQuality = GameSettings.QualityLevel;
+        bool qualityChanged = currentQuality != lastAppliedQualityLevel;
+        bool atmosphereDirty = qualityChanged ||
+                               Mathf.Abs(nightBlend - lastAppliedNightBlend) > 0.002f ||
+                               Mathf.Abs(indoorAtmosphereBlend - lastAppliedIndoorBlend) > 0.002f;
+
+        if (qualityChanged)
+        {
+            lastAppliedQualityLevel = currentQuality;
+            bool enableFullNightFX = !PlatformUtils.IsMobile || currentQuality >= 2;
+            if (filmGrainEffect != null) filmGrainEffect.active = enableFullNightFX;
+            if (chromaticAberrationEffect != null) chromaticAberrationEffect.active = enableFullNightFX;
+        }
+
+        // 0. URP Horror Post-Processing Volume weight (only assign when changed)
         if (horrorVolume != null)
         {
-            horrorVolume.weight = nightFactor;
-        }
-
-        // 1. Sun & Moon Direction and Intensity
-        float sunAngleX = Mathf.Lerp(45f, 225f, nightBlend); // 45 deg midday -> 225 deg midnight
-        float sunAngleY = -38f;
-        if (sunLight != null)
-        {
-            sunLight.transform.rotation = Quaternion.Euler(sunAngleX, sunAngleY, 0f);
-
-            if (nightBlend > 0.45f)
+            float targetWeight = Mathf.Lerp(nightFactor * 0.75f, nightFactor * 0.30f, indoorAtmosphereBlend);
+            if (Mathf.Abs(targetWeight - lastHorrorWeight) > 0.002f)
             {
-                sunLight.color = nightMoonColor;
-                sunLight.intensity = Mathf.Lerp(0.01f, nightMoonIntensity, nightFactor);
-                sunLight.shadows = LightShadows.Soft;
-            }
-            else
-            {
-                Color sunC = Color.Lerp(daySunColor, sunsetSunColor, duskFactor);
-                sunLight.color = sunC;
-                sunLight.intensity = Mathf.Lerp(0.05f, daySunIntensity, dayFactor);
-                sunLight.shadows = LightShadows.Soft;
+                lastHorrorWeight = targetWeight;
+                horrorVolume.weight = targetWeight;
             }
         }
 
-        // 2. Ambient Trilight Darkness - Pitch Black at Night
-        Color ambientSky = Color.Lerp(Color.black, new Color(0.70f, 0.84f, 0.98f), dayFactor);
-        Color ambientEquator = Color.Lerp(Color.black, new Color(0.82f, 0.86f, 0.92f), dayFactor);
-        Color ambientGround = Color.Lerp(Color.black, new Color(0.40f, 0.46f, 0.52f), dayFactor);
-
-        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = ambientSky;
-        RenderSettings.ambientEquatorColor = ambientEquator;
-        RenderSettings.ambientGroundColor = ambientGround;
-        RenderSettings.ambientIntensity = Mathf.Lerp(0f, 1.0f, dayFactor);
-
-        // 3. Dense Claustrophobic Pitch-Black Fog at Night
-        RenderSettings.fog = true;
-        RenderSettings.fogMode = FogMode.Linear;
-        Color targetFog = Color.Lerp(Color.black, dayFogColor, dayFactor);
-        if (duskFactor > 0.05f) targetFog = Color.Lerp(targetFog, duskFogColor, duskFactor * 0.7f);
-        RenderSettings.fogColor = targetFog;
-
-        RenderSettings.fogStartDistance = Mathf.Lerp(nightFogStart, dayFogStart, dayFactor);
-        RenderSettings.fogEndDistance = Mathf.Lerp(nightFogEnd, dayFogEnd, dayFactor);
-
-        // 4. Liminal Skybox Tint
-        if (skyboxMaterial != null)
+        if (atmosphereDirty)
         {
-            Color curTop = Color.Lerp(nightSkyTint, daySkyTint, dayFactor);
-            if (duskFactor > 0.05f) curTop = Color.Lerp(curTop, duskSkyTint, duskFactor * 0.8f);
+            lastAppliedNightBlend = nightBlend;
+            lastAppliedIndoorBlend = indoorAtmosphereBlend;
 
-            Color curHorizon = Color.Lerp(nightFogColor, dayFogColor, dayFactor);
-            if (duskFactor > 0.05f) curHorizon = Color.Lerp(curHorizon, duskFogColor, duskFactor * 0.7f);
+            // 1. Sun & Moon Direction and Intensity
+            float sunAngleX = Mathf.Lerp(45f, 225f, nightBlend); // 45 deg midday -> 225 deg midnight
+            float sunAngleY = -38f;
+            LightShadows desiredShadows = PlatformUtils.IsMobile
+                ? (currentQuality <= 0 ? LightShadows.None : LightShadows.Hard)
+                : LightShadows.Soft;
 
-            Color curBottom = Color.Lerp(nightGroundColor, dayGroundColor, dayFactor);
+            if (sunLight != null)
+            {
+                sunLight.transform.rotation = Quaternion.Euler(sunAngleX, sunAngleY, 0f);
+                sunLight.shadows = desiredShadows;
 
-            if (skyboxMaterial.HasProperty("_TopColor")) skyboxMaterial.SetColor("_TopColor", curTop);
-            if (skyboxMaterial.HasProperty("_HorizonColor")) skyboxMaterial.SetColor("_HorizonColor", curHorizon);
-            if (skyboxMaterial.HasProperty("_BottomColor")) skyboxMaterial.SetColor("_BottomColor", curBottom);
+                if (nightBlend > 0.45f)
+                {
+                    sunLight.color = nightMoonColor;
+                    sunLight.intensity = Mathf.Lerp(0.08f, Mathf.Max(0.22f, nightMoonIntensity), nightFactor);
+                }
+                else
+                {
+                    Color sunC = Color.Lerp(daySunColor, sunsetSunColor, duskFactor);
+                    sunLight.color = sunC;
+                    sunLight.intensity = Mathf.Lerp(0.15f, daySunIntensity, dayFactor);
+                }
+            }
 
-            if (skyboxMaterial.HasProperty("_SkyTint")) skyboxMaterial.SetColor("_SkyTint", curTop);
-            if (skyboxMaterial.HasProperty("_GroundColor")) skyboxMaterial.SetColor("_GroundColor", curBottom);
-            if (skyboxMaterial.HasProperty("_Exposure")) skyboxMaterial.SetFloat("_Exposure", Mathf.Lerp(0.0f, 1.20f, dayFactor));
+            // 2. Ambient Trilight - Keep the map dark at night; house interior point lights warm the room locally
+            Color outdoorNightSky = new Color(0.11f, 0.14f, 0.22f);
+            Color outdoorNightEquator = new Color(0.085f, 0.11f, 0.17f);
+            Color outdoorNightGround = new Color(0.055f, 0.065f, 0.095f);
+
+            Color indoorNightSky = new Color(0.18f, 0.16f, 0.14f);
+            Color indoorNightEquator = new Color(0.15f, 0.13f, 0.11f);
+            Color indoorNightGround = new Color(0.10f, 0.09f, 0.08f);
+
+            Color nightAmbientSky = Color.Lerp(outdoorNightSky, indoorNightSky, indoorAtmosphereBlend);
+            Color nightAmbientEquator = Color.Lerp(outdoorNightEquator, indoorNightEquator, indoorAtmosphereBlend);
+            Color nightAmbientGround = Color.Lerp(outdoorNightGround, indoorNightGround, indoorAtmosphereBlend);
+
+            Color ambientSky = Color.Lerp(nightAmbientSky, new Color(0.70f, 0.84f, 0.98f), dayFactor);
+            Color ambientEquator = Color.Lerp(nightAmbientEquator, new Color(0.82f, 0.86f, 0.92f), dayFactor);
+            Color ambientGround = Color.Lerp(nightAmbientGround, new Color(0.40f, 0.46f, 0.52f), dayFactor);
+
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = ambientSky;
+            RenderSettings.ambientEquatorColor = ambientEquator;
+            RenderSettings.ambientGroundColor = ambientGround;
+            RenderSettings.ambientIntensity = Mathf.Lerp(Mathf.Lerp(0.68f, 1.0f, dayFactor), 0.78f, indoorAtmosphereBlend * nightFactor);
+
+            // 3. Atmospheric Fog (Keep night fog dark even indoors so looking out stays dark and foggy)
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Linear;
+            Color currentNightFogColor = Color.Lerp(nightFogColor, new Color(0.06f, 0.055f, 0.055f), indoorAtmosphereBlend);
+            Color targetFog = Color.Lerp(currentNightFogColor, dayFogColor, dayFactor);
+            if (duskFactor > 0.05f) targetFog = Color.Lerp(targetFog, duskFogColor, duskFactor * 0.7f);
+            RenderSettings.fogColor = targetFog;
+
+            float currentNightStart = Mathf.Lerp(nightFogStart, indoorFogStart, indoorAtmosphereBlend);
+            float currentNightEnd = Mathf.Lerp(nightFogEnd, indoorFogEnd, indoorAtmosphereBlend);
+
+            RenderSettings.fogStartDistance = Mathf.Lerp(currentNightStart, dayFogStart, dayFactor);
+            RenderSettings.fogEndDistance = Mathf.Lerp(currentNightEnd, dayFogEnd, dayFactor);
+
+            // 4. Liminal Skybox Tint
+            if (skyboxMaterial != null)
+            {
+                Color curTop = Color.Lerp(nightSkyTint, daySkyTint, dayFactor);
+                if (duskFactor > 0.05f) curTop = Color.Lerp(curTop, duskSkyTint, duskFactor * 0.8f);
+
+                Color curHorizon = Color.Lerp(nightFogColor, dayFogColor, dayFactor);
+                if (duskFactor > 0.05f) curHorizon = Color.Lerp(curHorizon, duskFogColor, duskFactor * 0.7f);
+
+                Color curBottom = Color.Lerp(nightGroundColor, dayGroundColor, dayFactor);
+
+                if (skyboxMaterial.HasProperty("_TopColor")) skyboxMaterial.SetColor("_TopColor", curTop);
+                if (skyboxMaterial.HasProperty("_HorizonColor")) skyboxMaterial.SetColor("_HorizonColor", curHorizon);
+                if (skyboxMaterial.HasProperty("_BottomColor")) skyboxMaterial.SetColor("_BottomColor", curBottom);
+
+                if (skyboxMaterial.HasProperty("_SkyTint")) skyboxMaterial.SetColor("_SkyTint", curTop);
+                if (skyboxMaterial.HasProperty("_GroundColor")) skyboxMaterial.SetColor("_GroundColor", curBottom);
+                if (skyboxMaterial.HasProperty("_Exposure")) skyboxMaterial.SetFloat("_Exposure", Mathf.Lerp(0.38f, 1.20f, dayFactor));
+            }
         }
 
-        // 5. Horror Audio
+        // 5. Horror Audio vs Comfortable House Bait Audio
         if (dayMusicAudioSource != null)
         {
-            dayMusicAudioSource.pitch = Mathf.Lerp(0.70f, 1.0f, dayFactor);
-            dayMusicAudioSource.volume = Mathf.Lerp(0.12f, 0.60f, dayFactor) * GameSettings.MusicVolume;
+            float musicFactor = isInside ? Mathf.Max(dayFactor, 0.82f) : dayFactor;
+            float targetPitch = isInside ? 0.96f : Mathf.Lerp(0.75f, 1.0f, dayFactor);
+            float targetDayVol = Mathf.Lerp(0.15f, 0.55f, musicFactor) * GameSettings.MusicVolume;
+            if (!Mathf.Approximately(targetDayVol, lastDayAudioVol))
+            {
+                lastDayAudioVol = targetDayVol;
+                dayMusicAudioSource.volume = targetDayVol;
+            }
+            if (!Mathf.Approximately(dayMusicAudioSource.pitch, targetPitch))
+            {
+                dayMusicAudioSource.pitch = targetPitch;
+            }
         }
 
         if (nightAudioSource != null && enableNightHorrorAudio)
         {
-            float targetNightVol = Mathf.Lerp(0f, nightAudioVolume, nightFactor) * GameSettings.MasterVolume;
-            nightAudioSource.volume = targetNightVol;
+            float effectiveNightAudio = isInside ? (nightFactor * 0.12f) : nightFactor;
+            float targetNightVol = Mathf.Lerp(0f, nightAudioVolume, effectiveNightAudio) * GameSettings.MasterVolume;
+            if (!Mathf.Approximately(targetNightVol, lastNightAudioVol))
+            {
+                lastNightAudioVol = targetNightVol;
+                nightAudioSource.volume = targetNightVol;
+            }
             if (targetNightVol > 0.01f && !nightAudioSource.isPlaying)
             {
                 nightAudioSource.Play();
@@ -606,7 +745,7 @@ public class Level94DayNightCycle : MonoBehaviour
             }
         }
 
-        // 6. Streetlights & Windows
+        // 6. Street Lights (house interior lights are distance-culled by Level94GameplayDirector)
         if (manageNightLights)
         {
             bool shouldLightsBeOn = nightBlend > 0.35f;
@@ -624,7 +763,49 @@ public class Level94DayNightCycle : MonoBehaviour
         foreach (var l in cachedStreetlights)
         {
             if (l == null || l.type == LightType.Directional) continue;
-            l.enabled = on;
+
+            // House interior lights are managed and distance-culled dynamically by Level94GameplayDirector
+            bool isHouseLight = l.gameObject.name.Contains("House") || l.gameObject.name.Contains("Interior") || l.gameObject.name.Contains("WarmLight");
+            if (!isHouseLight)
+            {
+                l.enabled = on;
+            }
+        }
+    }
+
+    private void CheckHouseShelterState()
+    {
+        if (Level94HouseTeleporter.Instance == null) return;
+
+        bool isCurrentlyInside = Level94HouseTeleporter.Instance.isInsideHouse;
+        if (isCurrentlyInside != wasInsideHousePreviousFrame)
+        {
+            wasInsideHousePreviousFrame = isCurrentlyInside;
+        }
+    }
+
+    public void PostSurvivalWarning(string header, string message, float duration = 5f, bool isAlert = true)
+    {
+        if (!enableShelterWarnings) return;
+        EnsureDialogueHUD();
+        SurvivalDialogueHUD.PostMessage(header, message, duration, isAlert);
+        Debug.Log($"<color={(isAlert ? "#FF3333" : "#33FF66")}><b>[{header}]</b></color> {message}");
+    }
+
+    public void EnsureDialogueHUD()
+    {
+        if (SurvivalDialogueHUD.Instance == null)
+        {
+            var hudGo = new GameObject("SurvivalDialogueHUD");
+            hudGo.AddComponent<SurvivalDialogueHUD>();
+        }
+    }
+
+    public void EnsureApparitionsComponent()
+    {
+        if (GetComponent<Level94NightApparitions>() == null)
+        {
+            gameObject.AddComponent<Level94NightApparitions>();
         }
     }
 

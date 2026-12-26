@@ -18,18 +18,18 @@ public class HallucinationManager : MonoBehaviour
 
     [Header("Shadow Walker Spawning")]
     [Tooltip("Minimum distance in front of player to spawn phantom silhouettes.")]
-    public float minSpawnDist = 12.0f;
+    public float minSpawnDist = 7.0f;
     [Tooltip("Maximum distance in front of player to spawn phantom silhouettes.")]
-    public float maxSpawnDist = 20.0f;
+    public float maxSpawnDist = 15.0f;
 
     [Tooltip("Base interval between shadow spawns at high hallucination (seconds).")]
-    public float minSpawnInterval = 18.0f;
+    public float minSpawnInterval = 7.0f;
     [Tooltip("Base interval between shadow spawns at moderate hallucination (seconds).")]
-    public float maxSpawnInterval = 48.0f;
+    public float maxSpawnInterval = 18.0f;
 
     [Header("Auditory Hallucinations")]
     [Tooltip("Interval between random eerie whispers or phantom footsteps (seconds).")]
-    public Vector2 audioEventInterval = new Vector2(16.0f, 38.0f);
+    public Vector2 audioEventInterval = new Vector2(6.0f, 15.0f);
 
     private Transform _playerTransform;
     private Camera _playerCamera;
@@ -110,26 +110,28 @@ public class HallucinationManager : MonoBehaviour
 
         UpdateContinuousAudio(hallucination);
 
-        // Hallucinations only activate once sanity starts slipping (> 22% hallucination)
-        if (hallucination < 0.22f) return;
+        // Hallucinations activate once sanity drops below 65% (hallucination >= 0.35)
+        if (hallucination < 0.35f) return;
 
         // 1. Phantom Shadow Walker Spawning
         _shadowSpawnTimer -= dt;
         if (_shadowSpawnTimer <= 0f)
         {
-            // Interval gets shorter as hallucination increases
-            float interval = Mathf.Lerp(maxSpawnInterval, minSpawnInterval, (hallucination - 0.22f) / 0.78f);
-            _shadowSpawnTimer = interval + Random.Range(-4f, 4f);
+            // Interval gets shorter as hallucination increases (7s..18s)
+            float t = Mathf.Clamp01((hallucination - 0.35f) / 0.65f);
+            float interval = Mathf.Lerp(maxSpawnInterval, minSpawnInterval, t);
+            _shadowSpawnTimer = Mathf.Max(4.0f, interval + Random.Range(-2f, 2.5f));
 
             TrySpawnShadowWalker(hallucination);
         }
 
-        // 2. Spatial Eerie Audio Events (Whispers, Phantom Footsteps)
+        // 2. Spatial Eerie Audio Events (Voices, Whispers, Phantom Footsteps)
         _audioEventTimer -= dt;
         if (_audioEventTimer <= 0f)
         {
-            float audioInterval = Mathf.Lerp(audioEventInterval.y, audioEventInterval.x, hallucination);
-            _audioEventTimer = audioInterval + Random.Range(-3f, 5f);
+            float t = Mathf.Clamp01((hallucination - 0.35f) / 0.65f);
+            float audioInterval = Mathf.Lerp(audioEventInterval.y, audioEventInterval.x, t);
+            _audioEventTimer = Mathf.Max(3.5f, audioInterval + Random.Range(-1.5f, 2.5f));
 
             TriggerAuditoryHallucination(hallucination);
         }
@@ -194,10 +196,25 @@ public class HallucinationManager : MonoBehaviour
             return;
         }
 
-        // Orient shadow: either walking away down hallway, or crossing hallway
-        bool walkAcross = Random.value < 0.45f;
+        // Ensure fake entity never spawns right on top of the player
+        if (Vector3.Distance(targetSpot, _playerTransform.position) < 6.5f)
+        {
+            return;
+        }
+
+        // Orient fake entity: either stalking toward player, crossing corridor, or walking away
+        float roll = Random.value;
         Quaternion shadowRot;
-        if (walkAcross)
+        if (roll < 0.45f)
+        {
+            // Stalking toward the player so approaching it creates a tense vanish moment
+            Vector3 toPlayer = (_playerTransform.position - targetSpot);
+            toPlayer.y = 0f;
+            shadowRot = toPlayer.sqrMagnitude > 0.01f
+                ? Quaternion.LookRotation(toPlayer.normalized, Vector3.up)
+                : Quaternion.LookRotation(-dir, Vector3.up);
+        }
+        else if (roll < 0.75f)
         {
             // Perpendicular to player gaze
             Vector3 side = Vector3.Cross(dir, Vector3.up) * (Random.value < 0.5f ? 1f : -1f);
@@ -232,6 +249,12 @@ public class HallucinationManager : MonoBehaviour
             VillainAI ai = shadowObj.GetComponent<VillainAI>();
             if (ai != null) Destroy(ai);
 
+            VillainSightShake shake = shadowObj.GetComponent<VillainSightShake>();
+            if (shake != null) Destroy(shake);
+
+            BacteriaTwitch twitch = shadowObj.GetComponent<BacteriaTwitch>();
+            if (twitch != null) Destroy(twitch);
+
             NavMeshAgent agent = shadowObj.GetComponent<NavMeshAgent>();
             if (agent != null) Destroy(agent);
 
@@ -246,15 +269,16 @@ public class HallucinationManager : MonoBehaviour
             shadowObj.transform.rotation = rotation;
         }
 
-        // Ensure proper scale for Clark model
-        if (shadowObj.transform.localScale.x > 0.5f)
+        // Preserve Bacteria 2.0x height, only clamp legacy Clark template if oversized
+        if (shadowObj.transform.localScale.x > 0.5f && _villainPrefabOrTemplate != null &&
+            _villainPrefabOrTemplate.name.ToLowerInvariant().Contains("clark"))
         {
             shadowObj.transform.localScale = new Vector3(0.16f, 0.16f, 0.16f);
         }
 
-        // Add PhantomShadowWalker controller
+        // Add PhantomShadowWalker controller (9s lifetime, dissolves upon player approach < 4.8m)
         PhantomShadowWalker walker = shadowObj.AddComponent<PhantomShadowWalker>();
-        walker.Initialize(_playerTransform, 1.35f, 4.8f, _shadowMaterial);
+        walker.Initialize(_playerTransform, 1.5f, 9.0f, _shadowMaterial);
     }
 
     private GameObject CreateFallbackSilhouette()
@@ -464,6 +488,14 @@ public class HallucinationManager : MonoBehaviour
     private void GenerateProceduralHallucinationClips()
     {
         int rate = 44100;
+
+        // 0. Load real whisper voice clip if available in Resources/SFX
+        AudioClip agathaWhisper = Resources.Load<AudioClip>("SFX/Agatha_Whisper");
+        if (agathaWhisper != null)
+        {
+            _whisperClips.Add(agathaWhisper);
+            _whisperClips.Add(agathaWhisper); // higher weight for authentic voice whispers
+        }
 
         // 1. Whispers (synthesized raspy airy whispers)
         for (int w = 0; w < 3; w++)

@@ -110,10 +110,39 @@ public class BackroomsDoor : MonoBehaviour
     {
         EnsureHingeBinding();
         cachedVillain = VillainAI.Instance;
+        IgnoreAgathaCollisions();
+    }
+
+    private bool agathaCollisionIgnored;
+    private Transform cachedPlayerTransform;
+
+    public void IgnoreAgathaCollisions()
+    {
+        if (AgathaAI.Instance == null) return;
+        Collider[] agathaCols = AgathaAI.Instance.GetComponentsInChildren<Collider>(true);
+        Collider[] myCols = GetComponentsInChildren<Collider>(true);
+        for (int i = 0; i < agathaCols.Length; i++)
+        {
+            if (agathaCols[i] == null) continue;
+            for (int j = 0; j < myCols.Length; j++)
+            {
+                if (myCols[j] != null)
+                {
+                    Physics.IgnoreCollision(agathaCols[i], myCols[j], true);
+                }
+            }
+        }
+        agathaCollisionIgnored = true;
     }
 
     private void Update()
     {
+        // Late-bind Agatha collision ignore if Agatha spawned after door Start()
+        if (!agathaCollisionIgnored && AgathaAI.Instance != null)
+        {
+            IgnoreAgathaCollisions();
+        }
+
         // 1. Monster Auto-Open Sensing: Ensure monsters can enter rooms seamlessly
         CheckMonsterProximity();
 
@@ -139,19 +168,20 @@ public class BackroomsDoor : MonoBehaviour
 
     private void CheckMonsterProximity()
     {
-        // 1. Check Agatha (Level 94 stalker)
-        if (AgathaAI.Instance != null && AgathaAI.Instance.isActiveAndEnabled)
+        // 1. Check Agatha (Level 94 stalker) - only auto-open when actively chasing, breaching, or entering/leaving a house
+        if (AgathaAI.Instance != null && AgathaAI.Instance.ShouldAutoOpenDoors())
         {
             float sqrDist = (AgathaAI.Instance.transform.position - transform.position).sqrMagnitude;
-            if (sqrDist <= monsterDetectRadius * monsterDetectRadius)
+            float agathaDetectRad = monsterDetectRadius + 1.5f;
+            if (sqrDist <= agathaDetectRad * agathaDetectRad)
             {
                 if (State == DoorState.Closed || State == DoorState.Closing)
                 {
-                    Open(autoClose: true, stayOpenTime: 5.0f);
+                    Open(autoClose: true, stayOpenTime: 6.0f);
                 }
                 else if (State == DoorState.Open)
                 {
-                    autoCloseTimer = Mathf.Max(autoCloseTimer, 3.0f);
+                    autoCloseTimer = Mathf.Max(autoCloseTimer, 3.5f);
                 }
                 return;
             }
@@ -200,7 +230,7 @@ public class BackroomsDoor : MonoBehaviour
 
     private bool IsMonsterInThreshold()
     {
-        if (AgathaAI.Instance != null && AgathaAI.Instance.isActiveAndEnabled)
+        if (AgathaAI.Instance != null && AgathaAI.Instance.ShouldAutoOpenDoors())
         {
             float sqrDist = (AgathaAI.Instance.transform.position - transform.position).sqrMagnitude;
             if (sqrDist <= (monsterDetectRadius * 0.85f) * (monsterDetectRadius * 0.85f)) return true;
@@ -216,6 +246,19 @@ public class BackroomsDoor : MonoBehaviour
         {
             float sqrDistHound = (SmilyHoundAI.Instance.transform.position - transform.position).sqrMagnitude;
             if (sqrDistHound <= (monsterDetectRadius * 0.85f) * (monsterDetectRadius * 0.85f)) return true;
+        }
+
+        // Also hold door open while the player is standing directly inside the doorway threshold
+        if (cachedPlayerTransform == null)
+        {
+            GameObject pGo = GameObject.FindGameObjectWithTag("Player");
+            if (pGo != null) cachedPlayerTransform = pGo.transform;
+        }
+        if (cachedPlayerTransform != null)
+        {
+            Vector3 diff = cachedPlayerTransform.position - transform.position;
+            diff.y = 0f;
+            if (diff.sqrMagnitude <= 0.95f * 0.95f) return true;
         }
 
         return false;
@@ -297,6 +340,13 @@ public class BackroomsDoor : MonoBehaviour
     // Paranormal Map Events
     // =========================================================================
 
+    public void Knock(bool heavy = false)
+    {
+        AudioClip clip = heavy ? DoorAudio.DoorKnockHeavy : DoorAudio.DoorKnock;
+        PlayAudio(clip, 1.30f * soundVolume);
+        PlayerNoiseEmitter.EmitNoise(transform.position, 12f);
+    }
+
     public void StartRattle(float duration)
     {
         if (State != DoorState.Closed) return;
@@ -322,10 +372,11 @@ public class BackroomsDoor : MonoBehaviour
         rattleRoutine = null;
     }
 
-    public void SlamOpen()
+    public void SlamOpen(float stayOpenDuration = 5.0f)
     {
         if (rattleRoutine != null) { StopCoroutine(rattleRoutine); rattleRoutine = null; }
         if (motionRoutine != null) StopCoroutine(motionRoutine);
+        autoCloseTimer = Mathf.Max(stayOpenDuration, 0.5f);
         motionRoutine = StartCoroutine(SlamRoutine(openAngle, 0.22f, DoorState.Open, DoorAudio.DoorSlam));
     }
 

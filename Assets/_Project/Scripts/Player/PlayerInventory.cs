@@ -177,7 +177,7 @@ public class PlayerInventory : MonoBehaviour
     public bool UseAlmondWater()
     {
         if (_almondWaterCount <= 0) return false;
-        if (PlayerVentController.IsInVent) return false;
+        if (PlayerVentController.IsInVent || PlayerLockerController.IsInLocker) return false;
 
         PlayerDrinkController drinkCtrl = PlayerDrinkController.Instance;
         if (drinkCtrl != null && drinkCtrl.IsDrinking) return false;
